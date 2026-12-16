@@ -344,6 +344,14 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 
 ## 서버 배포 (Caddy + HTTPS)
 
+**새 Ubuntu 서버라면 명령 한 줄로 끝납니다.** Docker 설치, `.env`(비밀값 자동 생성), HTTPS, 점검, 매일 백업까지 한 번에 합니다. 점검·백업·복원·업데이트는 [`docs/deploy.md`](docs/deploy.md)에 정리했습니다.
+
+```bash
+git clone https://github.com/monolisa2/doc-viewer-ai.git && cd doc-viewer-ai && sudo ./deploy/install.sh --domain docs.example.com --email admin@example.com
+```
+
+아래는 스크립트 없이 손으로 하는 방법입니다.
+
 준비: Ubuntu LTS 서버(4 vCPU, RAM 8GB, 디스크 50GB 이상), Docker, 서버 IP를 가리키는 도메인 A 레코드, 80·443 포트 개방.
 
 1. 저장소를 서버에 받고 `.env`를 만든다(`.env.example` 참고). 운영에서는 다음을 반드시 넣는다.
@@ -374,11 +382,7 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-백업: `dbdata`(Postgres)와 `files`(원본·변환본) 볼륨을 함께 백업합니다. 예:
-
-```bash
-docker compose exec -T db pg_dump -U docai docai | gzip > backup-$(date +%F).sql.gz
-```
+백업: `dbdata`(Postgres)와 `files`(원본·변환본) 볼륨을 함께 백업해야 합니다. `sudo ./deploy/backup.sh`가 둘을 한 폴더에 담고, `sudo ./deploy/restore.sh latest`로 되돌립니다. 상태 점검은 `sudo ./deploy/healthcheck.sh`입니다([`docs/deploy.md`](docs/deploy.md)).
 
 ## 임베딩 모델 바꾸기
 
