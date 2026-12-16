@@ -1,0 +1,110 @@
+# 로컬 실행: cp .env.example .env 후 docker compose up --build
+# 서비스: web(Next.js), worker(문서 처리), converter(LibreOffice·rhwp, 네트워크 차단), embed(로컬 임베딩), db(Postgres)
+# 운영 배포는 docker-compose.prod.yml(Caddy HTTPS)을 함께 쓴다. README 참고.
+name: docai
+
+x-worker-image: &worker-image
+  image: docai-worker:latest
+  build:
+    context: .
+    dockerfile: worker/Dockerfile
+    args:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-docai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docai}
+      POSTGRES_DB: ${POSTGRES_DB:-docai}
+      # pg_trgm 이 한글을 글자로 인식하도록 UTF-8 로캘로 초기화한다.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8 --lc-ctype=en_US.UTF-8"
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  embed:
+    <<: *worker-image
+    command: ["python", "-m", "app.embed_server"]
+    environment:
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    restart: unless-stopped
+
+  converter:
+    <<: *worker-image
+    command: ["python", "-m", "app.converter"]
+    # 업로드 파일은 신뢰할 수 없는 입력이므로 변환기는 네트워크 없이 작업 디렉터리만 본다.
+    network_mode: none
+    environment:
+      JOBS_DIR: /data/jobs
+    volumes:
+      - jobs:/data/jobs
+    read_only: true
+    tmpfs: [/tmp, /home/app]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 2g
+    restart: unless-stopped
+
+  worker:
+    <<: *worker-image
+    command: ["python", "-m", "app.main"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-docai}:${POSTGRES_PASSWORD:-docai}@db:5432/${POSTGRES_DB:-docai}
+      FILE_STORAGE_DIR: /data/files
+      JOBS_DIR: /data/jobs
+      EMBEDDING_URL: ${EMBEDDING_URL:-http://embed:8001}
+    volumes:
+      - files:/data/files
+      - jobs:/data/jobs
+    depends_on:
+      db: { condition: service_healthy }
+      embed: { condition: service_healthy }
+      web: { condition: service_started }  # web 이 마이그레이션을 적용한다
+    networks: [internal, egress]  # egress: Claude API 호출(요약)
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-docai}:${POSTGRES_PASSWORD:-docai}@db:5432/${POSTGRES_DB:-docai}
+      FILE_STORAGE_DIR: /data/files
+      EMBEDDING_URL: ${EMBEDDING_URL:-http://embed:8001}
+      AUTH_URL: ${AUTH_URL:-http://localhost:3000}
+    volumes:
+      - files:/data/files
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal, egress]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  dbdata:
+  files:
+  jobs:
+
+networks:
+  internal:
+    internal: true   # db·embed 는 외부로 나가지 못한다
+  egress:

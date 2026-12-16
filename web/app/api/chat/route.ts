@@ -1,0 +1,106 @@
+import { handle, HttpError, isUuid, notFound, requireUserId } from "@/lib/api";
+import { sql } from "@/lib/db";
+import { consume, refund } from "@/lib/usage";
+import { hybridSearch } from "@/lib/search";
+import { NOT_FOUND, rewriteQuestion, streamAnswer, type Turn } from "@/lib/llm";
+import { extractCitations } from "@/lib/citations";
+import { env } from "@/lib/env";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const HISTORY_TURNS = 3;
+
+// POST /api/chat  { conversationId?, question, documentIds? }
+// SSE 이벤트: meta {conversationId} → token {t}* → citations {citations} → done {messageId}
+export const POST = handle(async (req: Request) => {
+  const userId = await requireUserId();
+  let body: { conversationId?: unknown; question?: unknown; documentIds?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    throw new HttpError(400, "JSON 본문이 필요합니다.");
+  }
+  const question = typeof body.question === "string" ? body.question.trim() : "";
+  if (!question) throw new HttpError(400, "질문을 입력하세요.");
+  if (question.length > 2000) throw new HttpError(400, "질문은 2000자까지 쓸 수 있습니다.");
+
+  // 문서 범위: 선택한 문서가 모두 내 것인지 확인한다(하나라도 아니면 404).
+  let documentIds: string[] | undefined;
+  if (body.documentIds != null) {
+    if (!Array.isArray(body.documentIds) || body.documentIds.some((d) => typeof d !== "string" || !isUuid(d))) throw notFound();
+    documentIds = [...new Set(body.documentIds as string[])];
+    if (documentIds.length) {
+      const own = await sql`SELECT id FROM documents WHERE user_id = ${userId} AND id = ANY(${documentIds}::uuid[])`;
+      if (own.length !== documentIds.length) throw notFound();
+    } else documentIds = undefined;
+  }
+
+  // 이어지는 대화면 내 대화인지 확인하고 직전 3턴을 불러온다.
+  let conversationId: string | null = null;
+  let history: Turn[] = [];
+  if (body.conversationId != null) {
+    if (typeof body.conversationId !== "string" || !isUuid(body.conversationId)) throw notFound();
+    const [conv] = await sql`SELECT id FROM conversations WHERE id = ${body.conversationId} AND user_id = ${userId}`;
+    if (!conv) throw notFound();
+    conversationId = conv.id;
+    const rows = await sql<Turn[]>`
+      SELECT role, content FROM messages WHERE conversation_id = ${conversationId} AND user_id = ${userId}
+      ORDER BY id DESC LIMIT ${HISTORY_TURNS * 2}`;
+    history = rows.reverse().map((r) => ({ role: r.role, content: r.content }));
+  }
+
+  await consume(userId, "questions"); // 한도를 넘으면 429
+
+  if (!conversationId) {
+    const [c] = await sql`INSERT INTO conversations (user_id, title) VALUES (${userId}, ${question.slice(0, 60)}) RETURNING id`;
+    conversationId = c.id as string;
+  }
+  const convId = conversationId;
+
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (event: string, data: unknown) =>
+        controller.enqueue(enc.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      let answered = false;
+      try {
+        send("meta", { conversationId: convId });
+        const standalone = await rewriteQuestion(history, question);
+        const excerpts = await hybridSearch(userId, standalone, documentIds);
+        // 개발 로그인 모드(로컬 평가)에서만 검색 결과 위치를 알려 검색 재현율을 따로 잴 수 있게 한다.
+        if (env.devLogin) send("retrieved", { sources: excerpts.map((e) => ({ filename: e.filename, page: e.page })) });
+        let answer = "";
+        for await (const t of streamAnswer(history, question, excerpts)) {
+          answer += t;
+          answered = true;
+          send("token", { t });
+        }
+        answer = answer.trim() || NOT_FOUND;
+        const citations = answer.includes(NOT_FOUND) ? [] : extractCitations(answer, excerpts);
+        send("citations", { citations });
+        const saved = await sql.begin(async (tx) => {
+          await tx`INSERT INTO messages (conversation_id, user_id, role, content) VALUES (${convId}, ${userId}, 'user', ${question})`;
+          const [m] = await tx`
+            INSERT INTO messages (conversation_id, user_id, role, content, citations)
+            VALUES (${convId}, ${userId}, 'assistant', ${answer}, ${JSON.stringify(citations)}::jsonb) RETURNING id`;
+          return m;
+        });
+        send("done", { messageId: Number(saved.id) });
+      } catch (e) {
+        console.error("[chat] failed:", e instanceof Error ? (process.env.NODE_ENV === "production" ? e.message : e.stack) : e); // 질문·문서 본문은 로그에 남기지 않는다
+        if (!answered) await refund(userId, "questions").catch(() => {});
+        send("error", { error: "답변을 만드는 중 오류가 발생했습니다. 잠시 후 다시 시도하세요." });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+});

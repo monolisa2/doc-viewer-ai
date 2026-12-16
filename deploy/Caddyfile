@@ -1,0 +1,23 @@
+# 운영용 리버스 프록시. DOMAIN 의 A 레코드가 이 서버를 가리키면 Caddy가 HTTPS 인증서를 자동 발급·갱신한다.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# 업로드 상한(MAX_UPLOAD_MB=50 + multipart 여유). 앱도 50MB를 따로 검사한다.
+	request_body {
+		max_size 55MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# /api/chat 의 text/event-stream 응답은 Caddy가 즉시 흘려보낸다(버퍼링 없음).
+	reverse_proxy web:3000
+}
