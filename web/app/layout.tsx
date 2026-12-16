@@ -5,8 +5,8 @@ import NavLinks from "@/components/NavLinks";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "문서 뷰어 + AI 검색·요약",
-  description: "PDF·한글·워드·엑셀을 웹에서 보고, 내 문서에 질문하면 출처가 달린 답을 받습니다.",
+  title: "문서AI — 워드·PDF·한글 파일 변환",
+  description: "워드·PDF·한글(HWP·HWPX)을 로그인 없이 서로 바꿉니다. 문서 보기와 AI 질문도 함께 씁니다.",
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
@@ -23,7 +23,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <header className="header">
           <Link href="/" className="brand">문서<b>AI</b></Link>
           <nav>
-            {session?.user && <NavLinks />}
+            <NavLinks loggedIn={!!session?.user} />
           </nav>
           {session?.user && (
             <form
@@ -37,6 +37,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <button type="submit">로그아웃</button>
             </form>
           )}
+          {!session?.user && <Link href="/login" className="btn login-link" data-testid="login-link">로그인</Link>}
         </header>
         {children}
       </body>

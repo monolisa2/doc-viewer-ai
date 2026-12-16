@@ -50,3 +50,29 @@ export async function remaining(userId: string) {
     conversions: { used: c, limit: env.dailyConversionLimit, remaining: Math.max(env.dailyConversionLimit - c, 0) },
   };
 }
+
+// ── 비회원 파일 변환 한도 ─────────────────────────────────────
+const GUEST_MSG = () => `오늘 비회원 변환 한도(${env.dailyGuestConversionLimit}건)를 모두 썼습니다. 내일 다시 이용하거나 로그인해 주세요.`;
+
+export async function consumeGuest(key: string) {
+  const rows = await sql`
+    INSERT INTO guest_usage (key, date, conversions) VALUES (${key}, (now() AT TIME ZONE ${env.usageTimezone})::date, 1)
+    ON CONFLICT (key, date) DO UPDATE SET conversions = guest_usage.conversions + 1
+    WHERE guest_usage.conversions < ${env.dailyGuestConversionLimit}
+    RETURNING conversions`;
+  if (rows.length === 0) throw new HttpError(429, GUEST_MSG());
+}
+
+export async function refundGuest(key: string) {
+  await sql`
+    UPDATE guest_usage SET conversions = GREATEST(conversions - 1, 0)
+    WHERE key = ${key} AND date = (now() AT TIME ZONE ${env.usageTimezone})::date`;
+}
+
+export async function remainingGuest(key: string) {
+  const [row] = await sql`
+    SELECT conversions FROM guest_usage WHERE key = ${key} AND date = (now() AT TIME ZONE ${env.usageTimezone})::date`;
+  const used = row?.conversions ?? 0;
+  const limit = env.dailyGuestConversionLimit;
+  return { used, limit, remaining: Math.max(limit - used, 0) };
+}
