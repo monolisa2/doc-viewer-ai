@@ -94,6 +94,9 @@ _ASK = [
 ]
 
 
+_WORDY = re.compile(r"[\d\s,.%~\-|/()]|년|월|일|이상|이하|미만|초과")
+
+
 def answer_bonus(query: str, sentence: str) -> float:
     """묻는 종류의 값이 문장에 많이 들어 있을수록 조금 더(0.15~0.35)."""
     for ask, has in _ASK:
@@ -277,6 +280,8 @@ class Searcher:
         for h in hits:
             m = meta[h.chunk_id]
             for s in sentences(m["text"]):
+                if len(_WORDY.sub("", s)) < 6:   # 숫자와 단위만 늘어선 줄(표의 한 줄 등)은 답이 되지 못한다
+                    continue
                 if len(s) > 300:
                     s = s[:300] + "…"
                 cands.append((s, m, h.score / top_chunk))
