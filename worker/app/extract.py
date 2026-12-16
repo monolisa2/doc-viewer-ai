@@ -1,0 +1,275 @@
+"""형식별 텍스트 추출. 결과는 Block 목록(텍스트 + 쪽 번호 또는 위치)."""
+import io
+import re
+import struct
+import zipfile
+import zlib
+from dataclasses import dataclass
+from xml.etree import ElementTree as ET
+
+import pymupdf
+
+from .errors import UserFacingError
+
+
+@dataclass
+class Block:
+    text: str
+    page: int | None = None      # PDF 기준 쪽 번호(1부터)
+    locator: str | None = None   # 쪽 번호가 없을 때의 위치(시트명, 구역 번호)
+    table: bool = False
+
+
+# ---------------------------------------------------------------- PDF
+def open_pdf(data: bytes) -> pymupdf.Document:
+    try:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+    except Exception:
+        raise UserFacingError("PDF 파일이 손상되어 열 수 없습니다.")
+    if doc.needs_pass or doc.is_encrypted:
+        raise UserFacingError("암호가 걸린 PDF는 처리할 수 없습니다.")
+    if doc.page_count == 0:
+        raise UserFacingError("쪽이 없는 PDF입니다.")
+    return doc
+
+
+def pdf_blocks(data: bytes) -> tuple[list[Block], int]:
+    """쪽 단위로 텍스트를 뽑는다. 문단은 빈 줄로 구분한다."""
+    doc = open_pdf(data)
+    blocks: list[Block] = []
+    try:
+        for i, page in enumerate(doc):
+            try:
+                parts = []
+                for b in page.get_text("blocks", sort=True):
+                    if b[6] == 0:  # 텍스트 블록
+                        t = re.sub(r"[ \t]+\n", "\n", b[4]).strip()
+                        if t:
+                            parts.append(t)
+            except Exception:
+                raise UserFacingError(f"PDF {i + 1}쪽을 읽지 못했습니다. 파일이 손상되었을 수 있습니다.")
+            text = "\n\n".join(parts)
+            if text:
+                blocks.append(Block(text=text, page=i + 1))
+        return blocks, doc.page_count
+    finally:
+        doc.close()
+
+
+def pdf_page_texts(data: bytes) -> list[str]:
+    doc = open_pdf(data)
+    try:
+        return [p.get_text("text") for p in doc]
+    finally:
+        doc.close()
+
+
+# ---------------------------------------------------------------- XLSX
+def _cell_str(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        s = f"{v:,}" if isinstance(v, int) and abs(v) >= 10000 else str(v)
+    elif hasattr(v, "isoformat"):
+        s = v.isoformat(sep=" ") if hasattr(v, "hour") else v.isoformat()
+        s = s.replace(" 00:00:00", "")
+    else:
+        s = str(v)
+    return s.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def xlsx_blocks(data: bytes) -> list[Block]:
+    """시트 단위. 연속된 행 묶음을 마크다운 표 하나로 만든다(빈 행으로 표를 나눈다)."""
+    import openpyxl
+
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception:
+        raise UserFacingError("엑셀 파일이 손상되었거나 암호가 걸려 있어 열 수 없습니다.")
+    blocks: list[Block] = []
+    try:
+        for ws in wb.worksheets:
+            rows: list[list[str]] = []
+
+            def flush():
+                if not rows:
+                    return
+                width = max(len(r) for r in rows)
+                norm = [r + [""] * (width - len(r)) for r in rows]
+                # 모든 행에서 비어 있는 열은 뺀다
+                keep = [j for j in range(width) if any(r[j] for r in norm)]
+                norm = [[r[j] for j in keep] for r in norm]
+                lines = [f"| {' | '.join(norm[0])} |", f"| {' | '.join('---' for _ in keep)} |"]
+                lines += [f"| {' | '.join(r)} |" for r in norm[1:]]
+                blocks.append(Block(text="\n".join(lines), locator=f"시트 '{ws.title}'", table=True))
+                rows.clear()
+
+            for row in ws.iter_rows(values_only=True):
+                cells = [_cell_str(v) for v in row]
+                while cells and not cells[-1]:
+                    cells.pop()
+                if not cells:
+                    flush()
+                else:
+                    rows.append(cells)
+            flush()
+    finally:
+        wb.close()
+    return blocks
+
+
+def attach_sheet_pages(blocks: list[Block], pdf_texts: list[str]) -> None:
+    """엑셀 표 조각이 PDF 변환본 몇 쪽에 있는지 셀 값으로 찾아 page 를 채운다(못 찾으면 시트명만)."""
+    norm_pages = [re.sub(r"\s+", "", t) for t in pdf_texts]
+    start = 0
+    for b in blocks:
+        cells = [c.strip() for c in re.split(r"(?<!\\)\|", b.text) if c.strip() and c.strip() != "---"]
+        probes = [re.sub(r"\s+", "", c.replace("\\|", "|")) for c in cells if len(c) >= 2][:6]
+        if not probes:
+            continue
+        for i in range(start, len(norm_pages)):
+            if sum(p in norm_pages[i] for p in probes) >= max(1, len(probes) // 2):
+                b.page = i + 1
+                start = i
+                break
+
+
+# ---------------------------------------------------------------- HWP / HWPX (rhwp 결과)
+def rhwp_blocks(result: dict) -> tuple[list[Block], int]:
+    blocks = [
+        Block(text=b["text"], page=b.get("page"), locator=f"{b['section']}구역", table=bool(b.get("table")))
+        for b in result.get("blocks", [])
+        if b.get("text")
+    ]
+    return blocks, int(result.get("pageCount") or 0)
+
+
+# ---------------------------------------------------------------- HWPX 대체 수단: zip 안의 섹션 XML 직접 파싱
+_HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+
+
+def _para_text(p: ET.Element) -> str:
+    out = []
+    for run in p.iter(f"{_HP}run"):
+        for t in run.findall(f"{_HP}t"):
+            out.append("".join(t.itertext()))
+    return "".join(out).strip()
+
+
+def hwpx_xml_blocks(data: bytes) -> list[Block]:
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise UserFacingError("HWPX 파일이 손상되어 열 수 없습니다.")
+    names = sorted(
+        (n for n in z.namelist() if re.fullmatch(r"Contents/section\d+\.xml", n)),
+        key=lambda n: int(re.search(r"(\d+)", n).group(1)),
+    )
+    if not names:
+        raise UserFacingError("HWPX 안에서 본문을 찾지 못했습니다.")
+    blocks: list[Block] = []
+    for si, name in enumerate(names, start=1):
+        info = z.getinfo(name)
+        if info.file_size > 200 * 1024 * 1024:
+            raise UserFacingError("HWPX 본문이 너무 큽니다.")
+        root = ET.fromstring(z.read(name))
+        loc = f"{si}구역"
+
+        def walk(el: ET.Element):
+            for child in el:
+                if child.tag == f"{_HP}p":
+                    tbls = list(child.iter(f"{_HP}tbl"))
+                    if tbls:
+                        for tbl in tbls:
+                            rows = []
+                            for tr in tbl.findall(f"{_HP}tr"):
+                                rows.append([" ".join(_para_text(p) for p in tc.iter(f"{_HP}p")).replace("|", "\\|")
+                                             for tc in tr.findall(f"{_HP}tc")])
+                            if rows and any(any(r) for r in rows):
+                                w = max(len(r) for r in rows)
+                                rows = [r + [""] * (w - len(r)) for r in rows]
+                                md = [f"| {' | '.join(rows[0])} |", f"| {' | '.join('---' for _ in rows[0])} |"]
+                                md += [f"| {' | '.join(r)} |" for r in rows[1:]]
+                                blocks.append(Block(text="\n".join(md), locator=loc, table=True))
+                    else:
+                        t = _para_text(child)
+                        if t:
+                            blocks.append(Block(text=t, locator=loc))
+                else:
+                    walk(child)
+
+        walk(root)
+    return blocks
+
+
+# ---------------------------------------------------------------- HWP 대체 수단: OLE BodyText 레코드 직접 파싱(pyhwp 방식)
+HWPTAG_PARA_TEXT = 67
+
+
+def _hwp_para_text(payload: bytes) -> str:
+    out = []
+    i = 0
+    n = len(payload) // 2
+    while i < n:
+        ch = struct.unpack_from("<H", payload, i * 2)[0]
+        if ch < 32:
+            if ch in (10, 13):
+                out.append("\n")
+                i += 1
+            elif ch in (1, 2, 3, 11, 12, 14, 15, 16, 17, 18, 21, 22, 23):
+                i += 8  # 확장/인라인 컨트롤은 8 WCHAR
+            elif ch == 9:
+                out.append("\t")
+                i += 8
+            elif ch in (4, 5, 6, 7, 8, 19, 20):
+                i += 8
+            else:
+                i += 1
+        else:
+            out.append(chr(ch))
+            i += 1
+    return "".join(out).strip()
+
+
+def hwp_ole_blocks(data: bytes) -> list[Block]:
+    import olefile
+
+    try:
+        ole = olefile.OleFileIO(io.BytesIO(data))
+    except Exception:
+        raise UserFacingError("HWP 파일이 손상되어 열 수 없습니다.")
+    try:
+        header = ole.openstream("FileHeader").read()
+        props = struct.unpack_from("<I", header, 36)[0]
+        if props & 0x2:
+            raise UserFacingError("암호가 걸린 한글 문서는 처리할 수 없습니다.")
+        compressed = bool(props & 0x1)
+        sections = sorted(
+            (e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
+            key=lambda e: int(e[1][7:]),
+        )
+        if props & 0x4 or not sections:
+            raise UserFacingError("배포용(읽기 전용) 한글 문서는 텍스트를 추출할 수 없습니다.")
+        blocks: list[Block] = []
+        for si, entry in enumerate(sections, start=1):
+            raw = ole.openstream(entry).read()
+            if compressed:
+                raw = zlib.decompress(raw, -15)
+            pos = 0
+            while pos + 4 <= len(raw):
+                hdr = struct.unpack_from("<I", raw, pos)[0]
+                tag, size = hdr & 0x3FF, (hdr >> 20) & 0xFFF
+                pos += 4
+                if size == 0xFFF:
+                    size = struct.unpack_from("<I", raw, pos)[0]
+                    pos += 4
+                if tag == HWPTAG_PARA_TEXT:
+                    t = _hwp_para_text(raw[pos:pos + size])
+                    if t:
+                        blocks.append(Block(text=t, locator=f"{si}구역"))
+                pos += size
+        return blocks
+    finally:
+        ole.close()
