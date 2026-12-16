@@ -1,4 +1,4 @@
-"""모아찾기 핵심 동작 테스트(모델 없이도 도는 것 위주). 저장소의 samples/ 문서를 쓴다.
+"""모아 핵심 동작 테스트(모델 없이도 도는 것 위주). 저장소의 samples/ 문서를 쓴다.
 실행: cd desktop && pytest -q   (뜻 검색까지 보려면 MOAFINDER_MODEL=모델폴더)"""
 import json
 import os

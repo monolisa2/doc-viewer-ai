@@ -1,4 +1,4 @@
-// 모아찾기 화면. 서버(127.0.0.1)와만 통신한다. 문서에서 온 글자는 항상 textContent/escape 로 넣는다.
+// 모아 화면. 서버(127.0.0.1)와만 통신한다. 문서에서 온 글자는 항상 textContent/escape 로 넣는다.
 (() => {
   const TOKEN = document.querySelector('meta[name=token]').content;
   const $ = (id) => document.getElementById(id);

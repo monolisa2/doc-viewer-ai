@@ -1,4 +1,4 @@
-# 모아찾기(Windows 프로그램) 빌드: 실제 Windows에서 테스트 → 실행 파일 → 설치 파일.
+# 모아(Windows 프로그램) 빌드: 실제 Windows에서 테스트 → 실행 파일 → 설치 파일.
 # 결과물은 실행 기록의 Artifacts 에서 내려받는다.
 name: desktop
 on:
@@ -141,16 +141,16 @@ jobs:
         if: ${{ env.SIGN_PFX_BASE64 != '' }}
         run: |
           $st = (Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1).FullName
-          Get-ChildItem dist\MoaFinder*-Setup-*.exe | ForEach-Object { & $st sign /f "$env:RUNNER_TEMP\sign.pfx" /p $env:SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName }
+          Get-ChildItem dist\Moa-*Setup-*.exe | ForEach-Object { & $st sign /f "$env:RUNNER_TEMP\sign.pfx" /p $env:SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $_.FullName }
       - uses: actions/upload-artifact@v4
         with:
-          name: MoaFinder-Setup
-          path: desktop/dist/MoaFinder-Setup-*.exe
+          name: Moa-Setup
+          path: desktop/dist/Moa-Setup-*.exe
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: MoaFinder-Work-Setup
-          path: desktop/dist/MoaFinder-Work-Setup-*.exe
+          name: Moa-Work-Setup
+          path: desktop/dist/Moa-Work-Setup-*.exe
           if-no-files-found: error
           retention-days: 30

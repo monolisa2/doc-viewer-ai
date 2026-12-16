@@ -1,4 +1,4 @@
-"""모아찾기 실행 파일의 시작점.
+"""모아 실행 파일의 시작점.
 
   python -m docfinder.app            창으로 실행(Windows: WebView2, pywebview 필요)
   python -m docfinder.app --browser  기본 브라우저로 열기(창 라이브러리 없이)
@@ -122,7 +122,7 @@ class WindowUI:
     def notify(self, text: str):
         if self.tray:
             try:
-                self.tray.notify(text, "모아찾기")
+                self.tray.notify(text, "모아")
             except Exception:
                 pass
 
@@ -149,14 +149,14 @@ def start_tray(app, ui, quit_app):
     d.line((36, 36, 47, 47), fill="white", width=6)
     run = lambda fn: (lambda icon, item: threading.Thread(target=fn, daemon=True).start())  # noqa: E731
     menu = pystray.Menu(
-        pystray.MenuItem("모아찾기 열기", run(ui.show), default=True),
+        pystray.MenuItem("모아 열기", run(ui.show), default=True),
         pystray.MenuItem("빠른 찾기", run(ui.show_quick)),
         pystray.MenuItem("영역 캡처", run(lambda: app.capture.shot("region"))),
         pystray.MenuItem("전체 화면 캡처", run(lambda: app.capture.shot("full"))),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("끝내기", run(quit_app)),
     )
-    icon = pystray.Icon("MoaFinder", img, "모아찾기", menu)
+    icon = pystray.Icon("MoaFinder", img, "모아", menu)
     icon.run_detached()
     return icon
 
@@ -269,7 +269,7 @@ def main(argv=None) -> int:
     except OSError:
         pass
     ui.overlay_url = url.replace("/?k=", "/overlay.html?k=")
-    holder["win"] = ui.main = webview.create_window("모아찾기", url, width=1280, height=840, min_size=(860, 580), hidden=args.tray)
+    holder["win"] = ui.main = webview.create_window("모아", url, width=1280, height=840, min_size=(860, 580), hidden=args.tray)
     ui.quick = webview.create_window("빠른 찾기", url.replace("/?k=", "/quick.html?k="), width=760, height=500, frameless=True, on_top=True,
                                      hidden=True, easy_drag=False, resizable=False)
     ui.quick.events.closing += lambda: (ui.hide_quick(), quitting.is_set())[1]   # 닫기는 숨기기로(끝낼 때만 진짜로 닫음)
