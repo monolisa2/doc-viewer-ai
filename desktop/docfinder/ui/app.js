@@ -97,7 +97,7 @@
     $("view-find").classList.add("searched");
     $("onboard").hidden = true;
     $("results").hidden = false;
-    $("summary").hidden = true; $("nameHits").hidden = true; $("noteHits").hidden = true; $("resultMeta").textContent = "";
+    $("summary").hidden = true; $("nameHits").hidden = true; $("noteHits").hidden = true; $("resultMeta").textContent = ""; $("exportBtn").hidden = true;
     $("fileList").innerHTML = `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`;
     closePreview();
     if (state.mode === "name") {
@@ -134,6 +134,7 @@
       el.addEventListener("dblclick", () => openFile(f.path, false));
       list.appendChild(el);
     });
+    $("exportBtn").hidden = true;
     $("resultMeta").textContent = files.length ? `파일 ${files.length}개${files.length >= 200 ? " (처음 200개만 보여 줘요)" : ""}` : "";
   }
 
@@ -161,15 +162,22 @@
       el.innerHTML = `<div class="file-top">${badge(f.kind)}<span class="file-name">${highlight(f.name, state.terms)}</span><span class="file-date">${fmtDate(f.mtime)}</span></div>
         <div class="file-path" title="${esc(f.path)}">&lrm;${esc(folderOf(f.path))}</div>
         ${f.snippets.map((s) => `<div class="snip">${s.loc ? `<span class="loc">${esc(s.loc)}</span>` : ""}<span>${highlight(s.text, state.terms)}</span></div>`).join("")}
-        <div class="file-actions"><button class="btn small primary" data-act="open">파일 열기</button><button class="btn small" data-act="reveal">폴더에서 보기</button></div>`;
-      el.addEventListener("click", (e) => {
-        const act = e.target.closest("[data-act]")?.dataset.act;
+        <div class="file-actions"><button class="btn small primary" data-act="open">파일 열기</button><button class="btn small" data-act="reveal">폴더에서 보기</button><button class="btn small star${f.fav ? " on" : ""}" data-act="fav" data-testid="fav" aria-pressed="${!!f.fav}">${f.fav ? "★ 즐겨찾기" : "☆ 즐겨찾기"}</button></div>`;
+      el.addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-act]"), act = btn?.dataset.act;
+        if (act === "fav") {
+          f.fav = !f.fav; const r = await api("/api/fav", { path: f.path, on: f.fav });
+          if (!r.ok) { f.fav = !f.fav; return toast(r.error); }
+          btn.classList.toggle("on", f.fav); btn.textContent = f.fav ? "★ 즐겨찾기" : "☆ 즐겨찾기"; btn.setAttribute("aria-pressed", f.fav); favFor = -1;
+          return toast(f.fav ? "즐겨찾기에 넣었어요. 첫 화면에서 바로 열 수 있어요." : "즐겨찾기에서 뺐어요.");
+        }
         if (act) return openFile(f.path, act === "reveal");
         openPreview(f, f.snippets[0]?.text);
       });
       list.appendChild(el);
     });
     $("resultMeta").textContent = (r.files || []).length ? `문서 ${r.files.length}개에서 찾았어요 · ${(r.ms / 1000).toFixed(2)}초` : "";
+    $("exportBtn").hidden = !(r.files || []).length;
 
     // 이름만 맞는 파일(내용 결과에 이미 있는 것은 뺀다)
     const shown = new Set((r.files || []).map((f) => f.id));
@@ -257,7 +265,7 @@
     // 왼쪽 아래 상태
     $("indexState").innerHTML = ix.running
       ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : ix.phase === "embed" ? `뜻 분석 중 <b>${ix.done.toLocaleString()}/${ix.total.toLocaleString()}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div><span class="mini-note">낱말로는 벌써 찾을 수 있어요</span>` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
-      : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>`;
+      : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>${ix.paused ? `<span class="mini-note">읽기를 멈춰 둔 상태예요</span>` : ""}`;
     // 내 폴더 화면
     $("stats").innerHTML = [[st.ok, "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
       .map(([n, label]) => `<div class="stat card"><b>${Number(n).toLocaleString()}</b><span>${label}</span></div>`).join("");
@@ -284,12 +292,38 @@
       e.errors.forEach((x) => { const li = document.createElement("li"); li.textContent = x.name; const sp = document.createElement("span"); sp.textContent = x.error; li.appendChild(sp); ul.appendChild(li); });
     }
     refreshOnboard();
-    refreshRecent(st.ok);
+    refreshRecent(st.ok); refreshFavs();
+    $("pauseBtn").textContent = ix.paused ? "다시 시작" : "잠시 멈춤"; $("pauseBtn").classList.toggle("primary", !!ix.paused);
+    if (document.activeElement !== $("excludeText") && !$("excludeText").dataset.touched) $("excludeText").value = s.exclude;
     document.querySelectorAll(".nav").forEach((b) => { if (s.disabled.includes(b.dataset.view)) b.hidden = true; });
     if (s.ask) { show("find"); $("q").value = s.ask; search(s.ask); }
     hooks.status.forEach((f) => f(s));
     return s;
   }
+
+  let favFor = -1;
+  async function refreshFavs() {
+    if (favFor === 1) return;
+    favFor = 1;
+    const r = await api("/api/favs");
+    const g = $("favGrid"); g.innerHTML = "";
+    (r.files || []).forEach((f) => {
+      const el = document.createElement("div"); el.className = "recent-item card";
+      el.innerHTML = `${badge(f.kind)}<span class="file-name">${esc(f.name)}</span><span class="file-date">★</span>`;
+      el.title = f.path;
+      el.addEventListener("click", () => openFile(f.path, false));
+      g.appendChild(el);
+    });
+    $("favs").hidden = !(r.files || []).length;
+  }
+  $("excludeText").addEventListener("input", () => { $("excludeText").dataset.touched = "1"; });
+  $("exportBtn").addEventListener("click", async () => {
+    const r = await api("/api/search/export", { q: state.lastQuery, kind: state.kind, since: state.days ? Math.floor(Date.now() / 1000) - state.days * 86400 : 0 });
+    if (!r.ok) return toast(r.error);
+    toast(`문서 ${r.count}개의 결과를 표(엑셀에서 열림)로 저장했어요.`); openFile(r.file, true);
+  });
+  $("pauseBtn").addEventListener("click", async () => { const r = await api("/api/pause", { on: !state.status?.index.paused }); toast(r.paused ? "문서 읽기를 멈췄어요. 다시 누르면 이어서 읽습니다." : "다시 읽기 시작했어요."); refresh(); });
+  $("excludeSave").addEventListener("click", async () => { await api("/api/exclude", { text: $("excludeText").value }); toast("저장했어요. 빼 둔 것은 색인에서도 사라집니다."); setTimeout(refresh, 500); });
 
   // 첫 화면의 "최근에 고친 문서"(읽어 둔 문서 수가 바뀌었을 때만 다시 받는다)
   let recentFor = -1;

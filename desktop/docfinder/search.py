@@ -88,7 +88,7 @@ def sentences(text: str) -> list[str]:
 
 # 질문이 무엇을 묻는지(날짜·금액·수량)에 따라, 그런 값이 들어 있는 문장을 조금 더 쳐 준다.
 _ASK = [
-    (re.compile(r"언제|며칠|몇\s*일|날짜|기간|기한|일정|시기|마감|까지"), re.compile(r"\d+\s*(?:년|월|일)|\d{1,2}\s*시(?!간)|\d{4}\s*[.\-/]\s*\d{1,2}|매월|매주|매년")),
+    (re.compile(r"언제|며칠|몇\s*일|날짜|기간|기한|일정|시기|마감|까지"), re.compile(r"\d+\s*(?:년|월|일)(?!\s*(?:마다|동안|간|이내|이상|이하|분|치))|\d{1,2}\s*시(?!간)|\d{4}\s*[.\-/]\s*\d{1,2}|매월|매주|매년")),
     (re.compile(r"얼마|금액|비용|가격|예산|매출|급여|연봉|단가|수수료"), re.compile(r"\d[\d,.]*\s*(?:원|만|억|천|%|퍼센트)|[₩$]\s*\d|\d{7,}")),
     (re.compile(r"몇\s*(명|개|건|번|회|곳|시간)|인원|수량|횟수"), re.compile(r"\d+\s*(?:명|개|건|번|회|곳|시간)")),
 ]
@@ -263,6 +263,9 @@ class Searcher:
                 f["snippets"].append({"loc": m["loc"], "text": snippet(m["text"], terms), "score": round(h.score, 3)})
             f["score"] += h.score if len(f["snippets"]) == 1 else h.score * 0.15
         ranked = sorted(files.values(), key=lambda f: -f["score"])
+        favs = {r["path"] for r in self.store.q("SELECT path FROM favs")}
+        for f in ranked:
+            f["fav"] = f["path"] in favs
 
         summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
         return self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)

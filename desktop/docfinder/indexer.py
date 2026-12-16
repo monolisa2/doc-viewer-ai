@@ -2,6 +2,7 @@
 지워진 파일은 색인에서도 뺀다. 한 번에 하나의 작업만 돌고, 진행 상황은 status 로 본다."""
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import threading
@@ -13,7 +14,7 @@ import numpy as np
 
 from .embed import Embedder
 from . import winapi
-from .extract import Part, ReadError, file_type, read
+from .extract import PDFIUM, Part, ReadError, file_type, read
 from .store import Store
 
 MAX_FILE = 100 * 1024 * 1024
@@ -70,17 +71,18 @@ def ocr_pdf(path: Path) -> list[Part]:
     import pypdfium2 as pdfium
     tmp = Path(tempfile.mkdtemp(prefix="moa-scan-"))
     try:
-        doc = pdfium.PdfDocument(str(path))
-        images = []
-        for i in range(min(len(doc), OCR_MAX_PAGES)):
-            page = doc[i]
-            w, h = page.get_size()
-            img = page.render(scale=min(2.2, 2600 / max(w, h, 1))).to_pil()
-            out = tmp / f"{i:04d}.png"
-            img.save(out, "PNG", compress_level=1)
-            images.append(out)
-            page.close()
-        doc.close()
+        with PDFIUM:
+            doc = pdfium.PdfDocument(str(path))
+            images = []
+            for i in range(min(len(doc), OCR_MAX_PAGES)):
+                page = doc[i]
+                w, h = page.get_size()
+                img = page.render(scale=min(2.2, 2600 / max(w, h, 1))).to_pil()
+                out = tmp / f"{i:04d}.png"
+                img.save(out, "PNG", compress_level=1)
+                images.append(out)
+                page.close()
+            doc.close()
         r = winapi.ocr_many(images)
         if not r.get("ok"):
             return []
@@ -97,7 +99,13 @@ class Indexer:
         self.embedder = embedder
         self.lock = threading.Lock()
         self.stop_flag = threading.Event()
+        self.exclude: list[str] = []
         self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0}
+
+    def excluded(self, name: str) -> bool:
+        """사용자가 빼 둔 이름인지. 줄마다 하나: 폴더·파일 이름 또는 *.tmp 같은 모양."""
+        n = name.lower()
+        return any(n == pat or fnmatch.fnmatchcase(n, pat) for pat in self.exclude)
 
     # 폴더 아래의 파일(숨김·시스템 폴더 제외). every=True 면 문서가 아닌 파일도 준다(이름으로 찾기용).
     def walk(self, folders: list[str], every: bool = False):
@@ -105,9 +113,9 @@ class Indexer:
             if not os.path.isdir(root):
                 continue
             for dirpath, dirnames, filenames in os.walk(root, onerror=lambda e: None):
-                dirnames[:] = [d for d in dirnames if not d.startswith((".", "~$")) and d.lower() not in SKIP_DIRS]
+                dirnames[:] = [d for d in dirnames if not d.startswith((".", "~$")) and d.lower() not in SKIP_DIRS and not self.excluded(d)]
                 for fn in filenames:
-                    if fn.startswith("~$"):  # 오피스 임시 파일
+                    if fn.startswith("~$") or self.excluded(fn):  # 오피스 임시 파일, 사용자가 빼 둔 것
                         continue
                     p = Path(dirpath) / fn
                     if every or file_type(p):
@@ -115,10 +123,11 @@ class Indexer:
 
     def run(self) -> bool:
         """한 번 훑는다. 이미 돌고 있으면 False."""
-        if not self.lock.acquire(blocking=False):
+        if self.store.get("paused") == "1" or not self.lock.acquire(blocking=False):
             return False
         try:
             self.stop_flag.clear()
+            self.exclude = [x.strip().lower() for x in (self.store.get("exclude") or "").splitlines() if x.strip()][:200]
             st = self.status
             st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0)
             if winapi.WIN and self.store.get("ocr_scans", "1") == "1" and self.store.get("ocr_pass") != "1":

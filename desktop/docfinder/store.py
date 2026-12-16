@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', flat TEXT NOT NULL DEFAULT '',
   pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added REAL NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(flat, content='chunks', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
   INSERT INTO chunks_fts(rowid, flat) VALUES (new.id, new.flat);
@@ -225,6 +226,16 @@ class Store:
 
     def delete_note(self, note_id: int):
         self.x("DELETE FROM notes WHERE id = ?", (note_id,))
+
+    # ---- 즐겨찾기
+    def set_fav(self, path: str, on: bool, now: float):
+        if on:
+            self.x("INSERT OR IGNORE INTO favs(path, added) VALUES (?, ?)", (path, now))
+        else:
+            self.x("DELETE FROM favs WHERE path = ?", (path,))
+
+    def favs(self) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT f.id, f.path, f.name, f.kind, f.mtime FROM favs v JOIN files f ON f.path = v.path ORDER BY v.added DESC LIMIT 60")]
 
     def stats(self) -> dict:
         r = self.q("SELECT count(*) AS n, sum(status='ok') AS ok, sum(status='error') AS err FROM files")[0]

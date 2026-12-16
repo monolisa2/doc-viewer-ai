@@ -340,3 +340,48 @@ def test_quick_search_handoff(app):
         assert json.loads(_get(base + "/api/status", app.token)[1])["ask"] is None   # 한 번만
     finally:
         httpd.shutdown()
+
+
+def test_extras_attachments_exclude_pause_export_favs(app, docs, tmp_path, monkeypatch):
+    from email.message import EmailMessage
+    monkeypatch.setenv("MOAFINDER_OUT", str(tmp_path / "out"))
+    m = EmailMessage()
+    m["Subject"] = "계약서 보냅니다"
+    m.set_content("첨부 확인 부탁드립니다.")
+    m.add_attachment((SAMPLES / "용역계약서_가상.docx").read_bytes(), maintype="application", subtype="octet-stream", filename="계약서 최종.docx")
+    (docs / "메일.eml").write_bytes(bytes(m))
+    (docs / "백업").mkdir()
+    (docs / "백업" / "옛 문서.txt").write_text("폐기 예정 창고 열쇠는 경비실에 있습니다.", encoding="utf-8")
+    (docs / "임시.bak.txt").write_text("임시 파일 창고 열쇠", encoding="utf-8")
+    # 멈춰 두면 읽지 않는다
+    app.set_paused(True)
+    assert app.indexer.run() is False and app.status()["index"]["paused"]
+    app.set_paused(False)
+    app.indexer.run()
+    hit = [f for f in app.searcher.search("지체상금", kind="mail")["files"]]
+    assert hit and hit[0]["snippets"][0]["loc"] == "첨부: 계약서 최종.docx"
+    assert app.searcher.search("창고 열쇠")["files"]
+    # 빼 두기
+    app.set_exclude("백업\n*.bak.txt\n")
+    app.indexer.run()
+    assert app.searcher.search("창고 열쇠")["files"] == [] and app.status()["exclude"] == "백업\n*.bak.txt"
+    # 내보내기
+    r = app.export_search("지체상금", None, 0)
+    text = Path(r["file"]).read_text(encoding="utf-8-sig")
+    assert r["ok"] and "용역계약서_가상.docx" in text and text.startswith("찾은 말,지체상금")
+    assert app.export_search("zzqqxx", None, 0)["ok"] is False
+    # 즐겨찾기
+    path = app.searcher.search("지체상금")["files"][0]["path"]
+    app.store.set_fav(path, True, 1.0)
+    assert [f["path"] for f in app.store.favs()] == [path] and app.searcher.search("지체상금")["files"][0]["fav"] is True
+    app.store.set_fav(path, False, 2.0)
+    assert app.store.favs() == []
+
+
+def test_pdf_reading_is_safe_across_threads():
+    """PDF 엔진은 여러 스레드에서 함께 쓰면 죽는다 → 잠금으로 한 번에 하나만. (잠금이 빠지면 이 테스트에서 프로그램이 죽는다)"""
+    from concurrent.futures import ThreadPoolExecutor
+    pdf = SAMPLES / "취업규칙_한빛데이터_가상.pdf"
+    with ThreadPoolExecutor(8) as pool:
+        out = list(pool.map(lambda _: len(read(pdf)), range(48)))
+    assert out == [20] * 48
