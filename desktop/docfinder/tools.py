@@ -297,6 +297,11 @@ class Capture:
         elif note and hasattr(self.ui, "notify"):
             self.ui.notify(note)
 
+    def _rec_bar(self, on: bool):
+        bar = getattr(self.ui, "rec_bar", None)
+        if bar:
+            bar(on)
+
     def _store(self, img, prefix: str = "캡처") -> dict:
         p = unique_path(self.dir, f"{prefix} {stamp()}.png")
         img.save(p, "PNG")
@@ -477,6 +482,7 @@ class Capture:
         def run():
             try:
                 self._hide()
+                self._rec_bar(True)
                 wav = out.with_suffix(".wav")
                 audio = LoopbackAudio(wav) if sound else None
                 if audio:
@@ -519,6 +525,7 @@ class Capture:
                 self.rec["error"] = "녹화하지 못했습니다."
                 self._show()
             finally:
+                self._rec_bar(False)
                 self.rec.update(running=False, saving=False, left=0)
                 self.version += 1
 
@@ -530,6 +537,7 @@ class Capture:
         frames = []
         try:
             self._hide()
+            self._rec_bar(True)
             step = 1.0 / fps
             t0 = time.time()
             nxt = t0
@@ -550,6 +558,7 @@ class Capture:
             self.rec["error"] = "녹화하지 못했습니다."
             self._show()
         finally:
+            self._rec_bar(False)
             self.rec.update(running=False, saving=False, left=0)
             self.version += 1
 

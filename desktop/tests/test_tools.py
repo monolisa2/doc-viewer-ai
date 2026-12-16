@@ -517,3 +517,28 @@ def test_convert_office_when_available(tmp_path):
     out = tmp_path / "o.pdf"
     convert.office_to_pdf(src, out)
     assert out.read_bytes()[:4] == b"%PDF"
+
+
+def test_reading_in_processes(tmp_path, monkeypatch):
+    """파일 읽기를 따로 띄운 프로세스에 맡겨도 결과가 같고, 긴 문서는 나눠 저장된다."""
+    from docfinder import store as store_mod
+    monkeypatch.setenv("MOAFINDER_READERS", "process")
+    monkeypatch.setattr(store_mod, "SAVE_BATCH", 3)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for i in range(12):
+        (docs / f"회의록{i}.txt").write_text(f"{i}번 회의록입니다. 안건은 예산 {i}억원.", encoding="utf-8")
+    (docs / "긴 문서.txt").write_text("\n\n".join(f"{i}번째 문단입니다. " * 40 for i in range(30)), encoding="utf-8")
+    (docs / "깨짐.pdf").write_bytes(b"%PDF-1.4 broken")
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    st = store.stats()
+    assert a.indexer.status["readers"] == "process"
+    assert st["ok"] == 13 and st["errors"] == 1
+    assert a.searcher.search("예산 7억원")["files"][0]["name"] == "회의록7.txt"
+    n = store.q("SELECT count(*) AS n FROM chunks c JOIN files f ON f.id = c.file_id WHERE f.name = '긴 문서.txt'")[0]["n"]
+    assert n > 6 and store.q("SELECT mtime FROM files WHERE name = '긴 문서.txt'")[0]["mtime"] > 0
+    assert a.indexer.run() and store.stats()["ok"] == 13     # 다시 훑어도 다시 읽지 않는다
+    store.close()

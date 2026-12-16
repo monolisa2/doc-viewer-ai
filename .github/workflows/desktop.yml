@@ -49,6 +49,7 @@ jobs:
       - name: 만든 실행 파일 점검 (서버 모드로 띄워 실제 검색)
         env:
           MOAFINDER_DATA: ${{ runner.temp }}\moadata
+          MOAFINDER_READERS: process
         run: |
           $urlFile = "$env:RUNNER_TEMP\url.txt"
           $p = Start-Process -FilePath dist\MoaFinder\MoaFinder.exe -ArgumentList "--serve","--url-file",$urlFile -PassThru
@@ -62,6 +63,7 @@ jobs:
           for ($i = 0; $i -lt 90; $i++) { $s = Invoke-RestMethod "$base/api/status" -Headers $h; if ($s.stats.ok -ge 5 -and -not $s.index.running) { break }; Start-Sleep 1 }
           $s | ConvertTo-Json -Depth 4
           if ($s.stats.ok -lt 5) { throw "문서를 읽지 못했습니다" }
+          if ($s.index.readers -ne "process") { throw "파일 읽기용 프로세스가 실행 파일에서 뜨지 않았습니다" }
           if (-not $s.semantic) { throw "내장 모델이 실행 파일에 들어가지 않았습니다" }
           $q = [uri]::EscapeDataString("월급날이 언제야?")
           $r = Invoke-RestMethod "$base/api/search?q=$q" -Headers $h

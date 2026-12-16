@@ -86,6 +86,8 @@ class WindowUI:
         self.visible = True
         self.tray = None
         self.quick = None          # 빠른 찾기 창(숨겨 두었다가 단축키로 띄운다)
+        self.recwin = None         # 녹화하는 동안 화면 위쪽에 떠 있는 '녹화 중 · 멈추기' 줄
+        self._rec_hidden = False
 
     def hide(self):
         if self.main:
@@ -111,6 +113,23 @@ class WindowUI:
                 self.quick.hide()
             except Exception:
                 pass
+
+    def rec_bar(self, on: bool):
+        """녹화 중 표시줄을 보이거나 숨긴다. 되는 Windows 에서는 이 줄이 영상에 찍히지 않게 한다."""
+        if not self.recwin:
+            return
+        try:
+            if on:
+                self.recwin.show()
+                if sys.platform == "win32" and not self._rec_hidden:
+                    import ctypes
+                    hwnd = ctypes.windll.user32.FindWindowW(None, "모아 녹화")
+                    if hwnd:
+                        self._rec_hidden = bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11))   # 화면 찍기에서 빼기
+            else:
+                self.recwin.hide()
+        except Exception:
+            pass
 
     def poke(self):
         """큰 창이 상태를 바로 다시 받아 가게 한다."""
@@ -153,6 +172,7 @@ def start_tray(app, ui, quit_app):
         pystray.MenuItem("빠른 찾기", run(ui.show_quick)),
         pystray.MenuItem("영역 캡처", run(lambda: app.capture.shot("region"))),
         pystray.MenuItem("전체 화면 캡처", run(lambda: app.capture.shot("full"))),
+        pystray.MenuItem("녹화 멈추기", run(app.capture.record_stop)),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("끝내기", run(quit_app)),
     )
@@ -273,6 +293,16 @@ def main(argv=None) -> int:
     ui.quick = webview.create_window("빠른 찾기", url.replace("/?k=", "/quick.html?k="), width=760, height=500, frameless=True, on_top=True,
                                      hidden=True, easy_drag=False, resizable=False)
     ui.quick.events.closing += lambda: (ui.hide_quick(), quitting.is_set())[1]   # 닫기는 숨기기로(끝낼 때만 진짜로 닫음)
+    try:
+        sw = 1280
+        if sys.platform == "win32":
+            import ctypes
+            sw = ctypes.windll.user32.GetSystemMetrics(0) or sw
+        ui.recwin = webview.create_window("모아 녹화", url.replace("/?k=", "/rec.html?k="), width=310, height=58, x=max(0, (sw - 310) // 2), y=8,
+                                          frameless=True, on_top=True, hidden=True, easy_drag=True, resizable=False, min_size=(200, 50))
+        ui.recwin.events.closing += lambda: quitting.is_set()
+    except Exception:
+        ui.recwin = None
     quitting = threading.Event()
 
     def quit_app():
@@ -282,10 +312,11 @@ def main(argv=None) -> int:
                 holder["tray"].stop()
             except Exception:
                 pass
-        try:
-            ui.quick.destroy()
-        except Exception:
-            pass
+        for w in (ui.quick, ui.recwin):
+            try:
+                w.destroy()
+            except Exception:
+                pass
         ui.main.destroy()
 
     def on_closing():
@@ -325,4 +356,6 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+    multiprocessing.freeze_support()
     raise SystemExit(main())

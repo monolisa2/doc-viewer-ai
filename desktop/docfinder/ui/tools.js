@@ -71,7 +71,7 @@
     $("capRecErr").hidden = true;
     const hk = (window.Moa.state.status?.hotkeys || []).find((h) => h.includes("녹화 멈춤"))?.split(" ")[0];
     cap.counting = true;
-    const go = await countdown("곧 화면 전체를 녹화해요", `이 창은 잠깐 숨었다가 ${secsText()} 뒤 녹화가 끝나면 다시 나타납니다.${hk ? ` 먼저 끝내려면 ${hk}` : ""}`);
+    const go = await countdown("곧 화면 전체를 녹화해요", `이 창은 숨고, 화면 맨 위 가운데에 ‘녹화 중 · 멈추기’ 줄이 뜹니다. ${secsText()} 뒤 자동으로 끝나요.${hk ? ` (멈추기: ${hk})` : ""}`);
     cap.counting = false;
     if (!go) return;
     const r = await api("/api/record/start", { seconds: Number($("capSecs").value), kind: $("capKind").value, sound: $("capSound").checked });
@@ -88,7 +88,7 @@
     ["capKind", "capSecs", "capSound"].forEach((id) => ($(id).disabled = rec.running || rec.saving));
     const hkStop = s.hotkeys.find((h) => h.includes("녹화 멈춤"))?.split(" ")[0];
     $("capRecSub").textContent = rec.running ? "녹화하고 있어요. 끝나면 결과가 바로 열립니다." : rec.saving ? "녹화를 파일로 만들고 있어요. 길게 찍었으면 조금 걸립니다."
-      : `누르면 3초 뒤 화면 전체를 녹화합니다. 녹화하는 동안 이 창은 숨어요.${hkStop ? ` 멈추기: ${hkStop}` : ""}`;
+      : `누르면 3초 뒤 화면 전체를 녹화합니다. 녹화하는 동안 이 창은 숨고, 화면 위쪽에 ‘녹화 중 · 멈추기’ 줄이 떠요.${hkStop ? ` 멈추기: ${hkStop}` : ""}`;
     document.querySelectorAll("kbd[data-hk]").forEach((k) => { const h = s.hotkeys.find((x) => x.includes(k.dataset.hk)); k.hidden = !h; k.textContent = h ? h.split(" ")[0] : ""; });
     const win = s.platform === "win32";
     $("capWindow").hidden = !win; $("capScroll").hidden = !(win && s.window); $("edOcr").hidden = !win || !cap.cur || isGif(cap.cur);
