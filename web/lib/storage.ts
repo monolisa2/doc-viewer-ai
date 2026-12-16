@@ -56,3 +56,4 @@ export function getStorage(): FileStorage {
 export const originalKey = (userId: string, docId: string, ext: string) => `${userId}/${docId}/original.${ext}`;
 export const userPrefix = (userId: string) => userId;
 export const docPrefix = (userId: string, docId: string) => `${userId}/${docId}`;
+export const convPrefix = (userId: string, convId: string) => `${userId}/conversions/${convId}`;

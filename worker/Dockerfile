@@ -31,7 +31,7 @@ COPY worker/app/rerank_model.py ./app/rerank_model.py
 RUN touch app/__init__.py && python -m app.rerank_model
 
 COPY worker/app ./app
-COPY worker/hwp/extract.mjs ./hwp/extract.mjs
+COPY worker/hwp/extract.mjs worker/hwp/convert.mjs ./hwp/
 RUN useradd --create-home --uid 10001 app && mkdir -p /data/files /data/jobs && chown -R app /data
 USER app
 CMD ["python", "-m", "app.main"]

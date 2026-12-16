@@ -12,18 +12,22 @@ export const dynamic = "force-dynamic";
 const HISTORY_TURNS = 3;
 
 // POST /api/chat  { conversationId?, question, documentIds? }
+//              또는 { conversationId, regenerate: true, documentIds? } — 마지막 답을 다시 만든다.
 // SSE 이벤트: meta {conversationId} → token {t}* → citations {citations} → done {messageId}
 export const POST = handle(async (req: Request) => {
   const userId = await requireUserId();
-  let body: { conversationId?: unknown; question?: unknown; documentIds?: unknown };
+  let body: { conversationId?: unknown; question?: unknown; documentIds?: unknown; regenerate?: unknown };
   try {
     body = await req.json();
   } catch {
     throw new HttpError(400, "JSON 본문이 필요합니다.");
   }
-  const question = typeof body.question === "string" ? body.question.trim() : "";
-  if (!question) throw new HttpError(400, "질문을 입력하세요.");
-  if (question.length > 2000) throw new HttpError(400, "질문은 2000자까지 쓸 수 있습니다.");
+  const regenerate = body.regenerate === true;
+  let question = typeof body.question === "string" ? body.question.trim() : "";
+  if (!regenerate) {
+    if (!question) throw new HttpError(400, "질문을 입력하세요.");
+    if (question.length > 2000) throw new HttpError(400, "질문은 2000자까지 쓸 수 있습니다.");
+  } else if (body.conversationId == null) throw new HttpError(400, "다시 만들 대화가 없습니다.");
 
   // 문서 범위: 선택한 문서가 모두 내 것인지 확인한다(하나라도 아니면 404).
   let documentIds: string[] | undefined;
@@ -40,15 +44,24 @@ export const POST = handle(async (req: Request) => {
   // 이어지는 대화면 내 대화인지 확인하고 직전 3턴을 불러온다.
   let conversationId: string | null = null;
   let history: Turn[] = [];
+  let replaceId: number | null = null; // 다시 만들기: 바꿔 쓸 마지막 답의 id
   if (body.conversationId != null) {
     if (typeof body.conversationId !== "string" || !isUuid(body.conversationId)) throw notFound();
     const [conv] = await sql`SELECT id FROM conversations WHERE id = ${body.conversationId} AND user_id = ${userId}`;
     if (!conv) throw notFound();
     conversationId = conv.id;
-    const rows = await sql<Turn[]>`
-      SELECT role, content FROM messages WHERE conversation_id = ${conversationId} AND user_id = ${userId}
-      ORDER BY id DESC LIMIT ${HISTORY_TURNS * 2}`;
-    history = rows.reverse().map((r) => ({ role: r.role, content: r.content }));
+    const rows = await sql<(Turn & { id: string })[]>`
+      SELECT id, role, content FROM messages WHERE conversation_id = ${conversationId} AND user_id = ${userId}
+      ORDER BY id DESC LIMIT ${HISTORY_TURNS * 2 + 2}`;
+    if (regenerate) {
+      // 맨 끝이 [질문, 답] 한 쌍이어야 한다. 그 질문으로 다시 묻고, 답만 새로 바꾼다.
+      const [last, prev] = rows;
+      if (!last || !prev || last.role !== "assistant" || prev.role !== "user") throw new HttpError(400, "다시 만들 답이 없습니다.");
+      replaceId = Number(last.id);
+      question = prev.content;
+      rows.splice(0, 2);
+    }
+    history = rows.slice(0, HISTORY_TURNS * 2).reverse().map((r) => ({ role: r.role, content: r.content }));
   }
 
   await consume(userId, "questions"); // 한도를 넘으면 429
@@ -81,14 +94,18 @@ export const POST = handle(async (req: Request) => {
         // 부분 답변("…그 부분은 찾지 못했습니다")도 출처를 살린다. 답 전체가 '찾지 못했습니다'일 때만 출처가 없다.
         const citations = isNotFoundAnswer(answer) ? [] : extractCitations(answer, excerpts);
         send("citations", { citations });
-        const saved = await sql.begin(async (tx) => {
+        const saved = replaceId != null
+          ? (await sql`
+              UPDATE messages SET content = ${answer}, citations = ${JSON.stringify(citations)}::jsonb, created_at = now()
+              WHERE id = ${replaceId} AND user_id = ${userId} RETURNING id`)[0]
+          : await sql.begin(async (tx) => {
           await tx`INSERT INTO messages (conversation_id, user_id, role, content) VALUES (${convId}, ${userId}, 'user', ${question})`;
           const [m] = await tx`
             INSERT INTO messages (conversation_id, user_id, role, content, citations)
             VALUES (${convId}, ${userId}, 'assistant', ${answer}, ${JSON.stringify(citations)}::jsonb) RETURNING id`;
           return m;
         });
-        send("done", { messageId: Number(saved.id) });
+        send("done", { messageId: Number(saved?.id) });
       } catch (e) {
         console.error("[chat] failed:", e instanceof Error ? (process.env.NODE_ENV === "production" ? e.message : e.stack) : e); // 질문·문서 본문은 로그에 남기지 않는다
         if (!answered) await refund(userId, "questions").catch(() => {});

@@ -61,6 +61,15 @@ const otherDoc = (await other.waitReady((await other.upload("회의록_가상.hw
 const d1 = (await c.waitReady((await c.upload("취업규칙_한빛데이터_가상.pdf", sample("취업규칙_한빛데이터_가상.pdf"))).body.id)).body.document;
 const d2 = (await c.waitReady((await c.upload("2026_예산_가상.xlsx", sample("2026_예산_가상.xlsx"))).body.id)).body.document;
 const cq = await c.chat("급여는 매월 며칠에 지급하나요?");
+const convFd = new FormData();
+convFd.append("file", new Blob([sample("회의록_가상.hwp")]), "회의록_가상.hwp");
+convFd.append("target", "pdf");
+const conv = (await c.json("/api/conversions", { method: "POST", body: convFd })).body;
+for (let i = 0; i < 60; i++) {
+  const st = (await c.json(`/api/conversions/${conv.id}`)).body?.conversion?.status;
+  if (st === "ready" || st === "failed") break;
+  await sleep(1000);
+}
 const uid = c.userId;
 
 check("확인 문구 없이 탈퇴 요청은 400", (await c.json("/api/account", { method: "DELETE" })).status === 400);
@@ -73,6 +82,7 @@ check("탈퇴 204", del.status === 204);
 check("탈퇴 뒤 옛 세션으로 문서 목록 401", (await c.json("/api/documents")).status === 401);
 check("탈퇴 뒤 옛 세션으로 문서 조회·파일 401", (await c.json(`/api/documents/${d1.id}`)).status === 401 && (await c.req(`/api/documents/${d2.id}/file`)).status === 401);
 check("탈퇴 뒤 옛 세션으로 대화 조회 401", !cq.conversationId || (await c.json(`/api/conversations/${cq.conversationId}`)).status === 401);
+check("탈퇴 뒤 옛 세션으로 변환 결과 401", (await c.req(`/api/conversions/${conv.id}/file`)).status === 401);
 check("탈퇴 뒤 옛 세션으로 질문·업로드 401",
   (await c.chat("아무 질문")).status === 401 && (await c.upload("x.pdf", sample("취업규칙_한빛데이터_가상.pdf"))).status === 401);
 const again = new Client(base, null);
@@ -83,8 +93,8 @@ if (useDocker) {
   const counts = psql(`SELECT (SELECT count(*) FROM users WHERE id='${uid}') + (SELECT count(*) FROM accounts WHERE "userId"='${uid}')
     + (SELECT count(*) FROM documents WHERE user_id='${uid}') + (SELECT count(*) FROM chunks WHERE user_id='${uid}')
     + (SELECT count(*) FROM conversations WHERE user_id='${uid}') + (SELECT count(*) FROM messages WHERE user_id='${uid}')
-    + (SELECT count(*) FROM usage_daily WHERE user_id='${uid}')`);
-  check("DB: users·accounts·documents·chunks·conversations·messages·usage_daily 0행", counts === "0", `남은 행 ${counts}`);
+    + (SELECT count(*) FROM usage_daily WHERE user_id='${uid}') + (SELECT count(*) FROM conversions WHERE user_id='${uid}')`);
+  check("DB: users·accounts·documents·chunks·conversations·messages·usage_daily·conversions 0행", counts === "0", `남은 행 ${counts}`);
   check("파일 볼륨: 사용자 디렉터리 없음", !fileExists(uid));
   check("파일 볼륨: 다른 사용자 파일은 그대로", fileExists(`${other.userId}/${otherDoc.id}`));
 }
