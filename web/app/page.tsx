@@ -5,7 +5,7 @@ import { env } from "@/lib/env";
 
 // 로그인 뒤 돌아갈 주소는 이 사이트 안의 경로만 허용한다("//host", "/\\host" 같은 외부 주소 차단).
 const safeNext = (next?: string) =>
-  next && /^\/(?![\/\\])/.test(next) && !/[\u0000-\u001f\\]/.test(next) ? next : "/docs";
+  next && /^\/(?![\/\\])/.test(next) && !/[\u0000-\u001f\\]/.test(next) ? next : "/convert";
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string; deleted?: string }> }) {
   const session = await auth();
@@ -26,9 +26,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
             <span key={f} className={`badge type-${f.toLowerCase()}`}>{f}</span>
           ))}
         </div>
-        <h1>문서를 올리면<br />보고, 묻고, 요약까지</h1>
+        <h1>워드·PDF·한글<br />서로 바로 바꾸기</h1>
         <p className="lead">
-          PDF·한글·워드·엑셀 파일을 웹에서 바로 열어 보고, 내 문서 전체에 질문하면 <b>근거가 된 쪽</b>이 달린 답을 받습니다.
+          파일을 올리고 원하는 형식을 고르면 끝. <b>워드 → PDF·한글, PDF → 워드·한글, 한글 → PDF·워드</b>까지
+          설치 없이 브라우저에서 바꿉니다. 문서 보기와 AI 질문도 함께 쓸 수 있습니다.
         </p>
         <div className="login-box">
           <form
@@ -55,25 +56,26 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
       </section>
       <section className="features">
         <div className="feature">
+          <div className="feature-icon" aria-hidden>⇄</div>
+          <h2>형식 변환</h2>
+          <p>워드·엑셀·PDF·한글(HWP·HWPX)을 서로 바꿉니다. 여러 파일을 한 번에 올리고 끝나면 내려받기만 하면 됩니다.</p>
+        </div>
+        <div className="feature">
           <div className="feature-icon" aria-hidden>📄</div>
           <h2>설치 없이 바로 보기</h2>
           <p>한글 문서도 브라우저에서 열립니다. 쪽 썸네일, 문서 안 찾기, 폭 맞춤을 지원합니다.</p>
         </div>
         <div className="feature">
           <div className="feature-icon" aria-hidden>💬</div>
-          <h2>출처가 달린 답</h2>
-          <p>여러 문서에 한꺼번에 묻고, 답에 붙은 쪽 번호를 누르면 원문 그 쪽으로 이동합니다.</p>
-        </div>
-        <div className="feature">
-          <div className="feature-icon" aria-hidden>📝</div>
-          <h2>자동 요약·핵심어</h2>
-          <p>올리면 몇십 초 안에 요약과 핵심어가 만들어져 문서를 다 읽지 않아도 내용을 압니다.</p>
+          <h2>요약·출처 달린 답</h2>
+          <p>올린 문서는 자동으로 요약되고, 질문하면 근거가 된 쪽 번호가 붙은 답을 받습니다.</p>
         </div>
       </section>
       <p className="muted fineprint">
+        파일 변환은 이 서버 안에서만 처리합니다.{" "}
         {env.llmProvider === "mock"
-          ? "시험용 설정이라 문서 내용을 외부 AI로 보내지 않습니다."
-          : `요약과 답변을 만들기 위해 문서 내용 일부가 외부 AI API(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : ", 임베딩 API"})로 전송됩니다.`}
+          ? "시험용 설정이라 \"내 문서\"에 올린 문서 내용도 외부 AI로 보내지 않습니다."
+          : `"내 문서"에 올린 문서의 내용은 검색과 답변 생성을 위해 외부 AI API(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : ", 임베딩 API"})로 전송됩니다.`}
         <br />
         <Link href="/privacy">개인정보 처리방침</Link> · <Link href="/terms">이용약관</Link>
       </p>
