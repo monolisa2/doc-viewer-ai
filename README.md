@@ -474,7 +474,7 @@ Google AI Studio의 무료 등급 키로 실제 LLM 답변·요약과 평가를 
 "내 문서"와 "질문"만 로그인(`/login`)이 필요합니다.
 
 - **비회원 구분:** 처음 변환할 때 브라우저에 추측할 수 없는 무작위 쿠키(`docai_guest`, 7일)를 주고, DB·파일 경로에는 그 해시만 둡니다. 비회원은 같은 브라우저에서 자기 변환만 보고 받을 수 있으며, 다른 비회원·회원의 변환은 404입니다.
-- **비회원 한도:** `DAILY_GUEST_CONVERSION_LIMIT`(기본 20건/일). 서버 배포(Caddy 뒤)에서는 Caddy가 붙여 주는 접속 IP 기준이고, 프록시 없이 띄운 로컬에서는 브라우저(쿠키) 기준입니다. 웹 컨테이너를 Caddy 없이 인터넷에 직접 열면 `X-Forwarded-For`를 속여 한도를 피할 수 있으니 반드시 Caddy 뒤에 두세요.
+- **비회원 한도:** `DAILY_GUEST_CONVERSION_LIMIT`(기본 20건/일), 접속 IP 기준입니다(로컬에서도 마찬가지라, 테스트를 여러 번 돌리면 금방 찹니다. 그럴 때는 `docker compose exec db psql -U docai -d docai -c "DELETE FROM guest_usage"`). 웹 컨테이너를 Caddy 없이 인터넷에 직접 열면 `X-Forwarded-For`를 속여 한도를 피할 수 있으니 반드시 Caddy 뒤에 두세요.
 - 로그인한 회원의 변환은 회원 한도(`DAILY_CONVERSION_LIMIT`)를 쓰고, 탈퇴하면 함께 지워집니다. 비회원 기록은 로그인해도 계정으로 옮겨지지 않습니다(24시간 뒤 자동 삭제).
 
 | 원본 → | PDF | 워드(DOCX) | 한글(HWPX) | 한글(HWP) |

@@ -5,7 +5,7 @@ export type TargetType = "pdf" | "docx" | "hwp" | "hwpx";
 export type Route = { target: TargetType; note?: string };
 
 /** note 가 있으면 PDF를 거치는 변환이라 모양은 비슷하지만 편집이 불편할 수 있다는 뜻이다. */
-const VIA_PDF = "모양 위주 변환(글상자로 나뉘어 편집이 불편할 수 있음)";
+const VIA_PDF = "모양은 원본과 비슷하지만, 글이 상자 단위로 나뉘어 고치기는 불편할 수 있어요.";
 export const ROUTES: Record<FileType, Route[]> = {
   docx: [{ target: "pdf" }, { target: "hwpx", note: VIA_PDF }, { target: "hwp", note: VIA_PDF }],
   xlsx: [{ target: "pdf" }],
