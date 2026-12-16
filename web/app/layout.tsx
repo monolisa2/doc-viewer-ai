@@ -21,6 +21,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               <>
                 <Link href="/docs">내 문서</Link>
                 <Link href="/chat">질문</Link>
+                <Link href="/settings">설정</Link>
               </>
             )}
           </nav>

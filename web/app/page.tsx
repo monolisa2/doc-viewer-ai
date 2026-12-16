@@ -3,14 +3,23 @@ import { redirect } from "next/navigation";
 import { auth, signIn } from "@/auth";
 import { env } from "@/lib/env";
 
-export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+// 로그인 뒤 돌아갈 주소는 이 사이트 안의 경로만 허용한다("//host", "/\\host" 같은 외부 주소 차단).
+const safeNext = (next?: string) =>
+  next && /^\/(?![\/\\])/.test(next) && !/[\u0000-\u001f\\]/.test(next) ? next : "/docs";
+
+export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string; deleted?: string }> }) {
   const session = await auth();
-  const { next } = await searchParams;
-  const target = next && next.startsWith("/") && !next.startsWith("//") ? next : "/docs";
+  const { next, deleted } = await searchParams;
+  const target = safeNext(next);
   if (session?.user) redirect(target);
 
   return (
     <main className="hero">
+      {deleted === "1" && (
+        <p className="card" role="status" data-testid="deleted-notice" style={{ marginBottom: 20 }}>
+          탈퇴가 끝났습니다. 계정과 문서·대화 기록을 모두 지웠습니다.
+        </p>
+      )}
       <h1>문서를 올리면 보고, 묻고, 요약까지</h1>
       <p className="muted">
         PDF·한글(HWP·HWPX)·워드·엑셀 파일을 웹에서 바로 보고, 내 문서 전체에 질문하면 출처 쪽이 달린 답을 받습니다.

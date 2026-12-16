@@ -70,11 +70,14 @@ def run_once(conn) -> bool:
 
 
 def _cleanup_if_deleted(conn, doc):
-    """처리 중에 사용자가 문서를 지웠다면 워커가 만든 변환본까지 지운다."""
+    """처리 중에 사용자가 문서를 지웠거나 탈퇴했다면 워커가 만든 변환본까지 지운다."""
+    import shutil
     row = conn.execute("SELECT 1 FROM documents WHERE id = %s", (doc["id"],)).fetchone()
-    if not row:
-        import shutil
-        shutil.rmtree(get_storage().path(f"{doc['user_id']}/{doc['id']}"), ignore_errors=True)
+    if row:
+        return
+    shutil.rmtree(get_storage().path(f"{doc['user_id']}/{doc['id']}"), ignore_errors=True)
+    if not conn.execute("SELECT 1 FROM users WHERE id = %s", (doc["user_id"],)).fetchone():
+        shutil.rmtree(get_storage().path(str(doc["user_id"])), ignore_errors=True)
 
 
 def main():
