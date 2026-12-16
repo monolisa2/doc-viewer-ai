@@ -3,7 +3,7 @@
 @font-face { font-family: "Freesentation"; src: url("fonts/Freesentation-8ExtraBold.woff2") format("woff2"); font-weight: 800; font-display: swap; }
 
 :root {
-  --bg: #f5f6fa; --fg: #171a21; --muted: #6b7280; --line: #e4e7ee; --card: #fff;
+  --bg: #f5f6fa; --fg: #171a21; --muted: #565d6b; --line: #e4e7ee; --card: #fff;
   --accent: #3b5bfd; --accent-strong: #2743d8; --accent-weak: #eef1ff; --accent-glow: rgba(59,91,253,.18);
   --mark: #fff1a8; --danger: #c62828; --ok: #16a34a;
   --radius: 14px; --shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 8px rgba(16,24,40,.05);
@@ -22,7 +22,7 @@ h1, h2, h3, p { margin: 0; }
 .error { color: var(--danger); font-size: 14.5px; margin-top: 8px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.shell { display: grid; grid-template-columns: 212px 1fr; height: 100vh; }
+.shell { display: grid; grid-template-columns: 212px 1fr; height: calc(100vh / var(--zoom, 1)); }
 
 /* 왼쪽 메뉴 */
 .rail { background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 18px 12px 14px; }
@@ -126,7 +126,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .icon:hover { background: #f1f3f8; }
 
 /* 미리보기 */
-.preview { width: 420px; flex: none; position: sticky; top: 162px; max-height: calc(100vh - 182px); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); overflow: hidden; }
+.preview { width: 420px; flex: none; position: sticky; top: 162px; max-height: calc(100vh / var(--zoom, 1) - 182px); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); overflow: hidden; }
 .preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 8px 16px; }
 .pv-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pv-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
@@ -296,7 +296,7 @@ button:disabled { opacity: .45; cursor: default; }
 .jr-head .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ───────── 메모 */
-.notes { display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+.notes { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh / var(--zoom, 1)); }
 .notes-list { border-right: 1px solid var(--line); background: #fff; display: flex; flex-direction: column; padding: 22px 14px 14px; min-height: 0; }
 .notes-top { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 12px; }
 .notes-top h1 { font-size: 24px; font-weight: 800; letter-spacing: -.5px; }
@@ -430,3 +430,10 @@ button:disabled { opacity: .45; cursor: default; }
 .drop-ico { color: var(--accent); display: block; margin-bottom: 4px; }
 .drop-ico svg { width: 34px; height: 34px; }
 .opt-name input { min-width: 220px; }
+
+/* ── 보기 편하게: 글자 크기 고르기, 흐린 글자는 더 진하게 */
+.seg { display: inline-flex; background: #eef0f5; border-radius: 11px; padding: 3px; gap: 2px; flex: none; }
+.seg button { border: 0; background: none; padding: 7px 14px; border-radius: 9px; font-size: 14.5px; font-weight: 600; color: #4b5563; }
+.seg button.on { background: #fff; color: var(--fg); box-shadow: var(--shadow); }
+.nav { font-size: 15.5px; }
+.cap-meta, .file-date, .summary .s-src, .errors li span, .index-state { font-size: 14px; }

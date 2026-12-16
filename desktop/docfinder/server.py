@@ -64,11 +64,13 @@ class App:
     def settings(self) -> dict:
         return {"outDir": str(self.out_dir()), "autostart": winapi.get_autostart(), "canAutostart": winapi.autostart_command() is not None,
                 "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None,
-                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN, "ocrImages": self.store.get("ocr_images", "0") == "1",
+                "afterCapture": self.store.get("after_capture", "edit"), "uiScale": self.ui_scale(), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN, "ocrImages": self.store.get("ocr_images", "0") == "1",
                 "hotkeys": self.hotkey_letters(), "hotkeyNames": {k: n for k, _, n in self.HOTKEYS}, "canHotkeys": self.apply_hotkeys is not None,
                 "outDirLocked": bool(self.policy.get("outDir")) and not self.store.get("out_dir")}
 
     def set_settings(self, b: dict) -> dict:
+        if str(b.get("uiScale")) in ("100", "110", "125"):
+            self.store.set("ui_scale", str(b["uiScale"]))
         if b.get("afterCapture") in ("edit", "clip"):
             self.store.set("after_capture", b["afterCapture"])
         if "ocrScans" in b:
@@ -222,8 +224,13 @@ class App:
         return {"ok": True, "name": target.name, "readable": file_type(target) is not None}
 
     # ---- API
+    def ui_scale(self) -> int:
+        v = self.store.get("ui_scale", "110")
+        return int(v) if v in ("100", "110", "125") else 110
+
     def status(self) -> dict:
         return {
+            "uiScale": self.ui_scale(),
             "stats": self.store.stats(), "index": {**self.indexer.status, "paused": self.store.get("paused") == "1"},
             "exclude": self.store.get("exclude") or "", "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,

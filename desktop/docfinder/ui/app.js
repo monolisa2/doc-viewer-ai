@@ -260,6 +260,7 @@
   let errorsLoadedFor = -1;
   async function refresh() {
     const s = (state.status = await api("/api/status"));
+    if (state.scale !== s.uiScale) scale((state.scale = s.uiScale));
     const ix = s.index, st = s.stats;
     state.inbox = s.inbox; $("inboxPath").textContent = s.inbox + (s.inboxOn ? "" : " (지금은 찾을 폴더에서 빠져 있어요. 파일을 넣으면 다시 등록됩니다)");
     // 왼쪽 아래 상태
@@ -267,7 +268,7 @@
       ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : ix.phase === "ocr" ? `스캔 문서 읽는 중 <b>${ix.done}/${ix.total}</b>` : ix.phase === "embed" ? `뜻 분석 중 <b>${ix.done.toLocaleString()}/${ix.total.toLocaleString()}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div><span class="mini-note">낱말로는 벌써 찾을 수 있어요</span>` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
       : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>${ix.paused ? `<span class="mini-note">읽기를 멈춰 둔 상태예요</span>` : ""}`;
     // 내 폴더 화면
-    $("stats").innerHTML = [[st.ok, st.found > st.ok + st.errors ? `읽어 둔 문서 (찾은 ${st.found.toLocaleString()}개 중)` : "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
+    $("stats").innerHTML = [[st.ok, st.found > st.files ? `읽어 둔 문서 (찾은 ${st.found.toLocaleString()}개 중)` : "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
       .map(([n, label]) => `<div class="stat card"><b>${Number(n).toLocaleString()}</b><span>${label}</span></div>`).join("");
     $("progressCard").hidden = !ix.running;
     if (ix.running) {
@@ -389,7 +390,9 @@
   $("inboxFiles").addEventListener("change", () => { inboxAdd(Array.from($("inboxFiles").files).map((f) => ({ file: f, rel: f.name }))); $("inboxFiles").value = ""; });
   $("inboxOpen").addEventListener("click", () => openFile(state.inbox, false));
 
-  window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh };
+  // 글자 크기: 화면 전체를 같은 비율로 키운다.
+  function scale(pct) { const z = (pct || 110) / 100; document.body.style.zoom = z; document.documentElement.style.setProperty("--zoom", z); }
+  window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh, scale };
 
   // 색인·녹화·영역 선택 중에는 자주, 아닐 때는 가끔 상태를 본다.
   (async function loop() {
