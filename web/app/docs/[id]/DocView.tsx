@@ -1,11 +1,17 @@
 "use client";
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import ChatPanel from "@/components/ChatPanel";
 import type { DocRow } from "@/lib/documents";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
 const HwpViewer = dynamic(() => import("@/components/HwpViewer"), { ssr: false });
+
+function formatBytes(n: number) {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))}KB`;
+  return `${(n / 1024 / 1024).toFixed(1)}MB`;
+}
 
 export default function DocView({ initial, initialPage }: { initial: DocRow; initialPage: number }) {
   const [doc, setDoc] = useState(initial);
@@ -41,9 +47,12 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
       <section className="viewer-pane" aria-label="문서 뷰어">{viewer}</section>
       <aside className="side-pane">
         <div className="card">
-          <h2 style={{ margin: "0 0 6px", fontSize: 18, wordBreak: "break-all" }}>{doc.filename}</h2>
+          <div style={{ marginBottom: 6 }}><Link href="/docs" className="muted">← 내 문서</Link></div>
+          <h2>{doc.filename}</h2>
           <div className="muted" style={{ marginBottom: 8 }}>
-            {doc.fileType.toUpperCase()} {doc.pageCount ? `· ${doc.pageCount}쪽` : ""}
+            <span className={`badge type-${doc.fileType}`}>{doc.fileType.toUpperCase()}</span>{" "}
+            {doc.pageCount ? `${doc.pageCount}쪽 · ` : ""}{formatBytes(doc.sizeBytes)}
+            {(doc.fileType === "hwp" || doc.fileType === "hwpx") && " · 읽기 전용 보기"}
             {doc.status !== "ready" && ` · ${pending ? "처리 중" : "실패"}`}
           </div>
           {doc.status === "failed" && <p className="error">{doc.error}</p>}
@@ -53,7 +62,7 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
           {doc.summary && (
             <>
               <h3 style={{ fontSize: 15, marginBottom: 4 }}>요약</h3>
-              <ul style={{ margin: 0, paddingLeft: 18 }} data-testid="summary">
+              <ul className="summary-list" data-testid="summary">
                 {doc.summary.split("\n").filter(Boolean).map((l, i) => <li key={i}>{l.replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s+/, "")}</li>)}
               </ul>
               <div className="disclaimer">AI가 생성한 요약이며 틀릴 수 있습니다.</div>

@@ -46,6 +46,11 @@ check("B 문서 지정 질문", (await A.chat("회의 결과를 알려주세요"
 check("A+B 문서 지정 질문", (await A.chat("회의 결과를 알려주세요", { documentIds: [docA.id, docB.id] })).status === 404);
 check("B 대화 이어서 질문", (await A.chat("더 알려주세요", { conversationId: qB.conversationId })).status === 404);
 check("B 대화 조회", (await status(`/api/conversations/${qB.conversationId}`)) === 404);
+check("B 대화 이름 바꾸기", (await status(`/api/conversations/${qB.conversationId}`, {
+  method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "탈취" }),
+})) === 404);
+check("B 대화 삭제", (await status(`/api/conversations/${qB.conversationId}`, { method: "DELETE" })) === 404);
+check("B 대화 답 다시 만들기", (await A.chat(undefined, { conversationId: qB.conversationId, regenerate: true })).status === 404);
 check("B 문서 뷰어 화면 /docs/:id", (await status(`/docs/${docB.id}`)) === 404);
 const listA = (await A.json("/api/documents")).body.documents;
 check("A 문서 목록에 B 문서 없음", !listA.some((d) => d.id === docB.id));
@@ -72,6 +77,10 @@ check("다른 출처 Origin 의 질문 거절(403)", (await A.req("/api/chat", {
 
 // A의 시도 뒤에도 B의 문서는 그대로 남아 있어야 한다.
 check("B 문서는 그대로 남아 있음", (await B.json(`/api/documents/${docB.id}`)).status === 200);
+{
+  const c = await B.json(`/api/conversations/${qB.conversationId}`);
+  check("B 대화는 이름·메시지 그대로", c.status === 200 && c.body.conversation.title !== "탈취" && c.body.messages.length === 2);
+}
 
 // A가 탈퇴해도 B의 문서·대화는 그대로다(개발 로그인으로 만든 테스트 계정일 때만 — 운영 계정은 지우지 않는다).
 if (!process.env.SESSION_COOKIE_A) {
