@@ -1,0 +1,8 @@
+# Windows에서 받아도 컨테이너 안에서 쓰는 파일은 LF 줄바꿈을 유지한다
+* text=auto eol=lf
+*.pdf binary
+*.docx binary
+*.xlsx binary
+*.hwp binary
+*.hwpx binary
+*.png binary

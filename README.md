@@ -3,7 +3,99 @@
 PDF, HWP, HWPX, DOCX, XLSX 문서를 올리면 웹에서 바로 보고, 올린 문서 안에서만 근거를 찾아
 출처(문서·쪽)와 함께 답하는 서비스입니다. 요구사항은 [SPEC.md](SPEC.md)에 있습니다.
 
-## 빠른 시작 (로컬, 서버 없이)
+## Windows에서 처음 실행하기 (초보자용)
+
+처음 한 번만 30분쯤 걸립니다. 명령은 모두 **PowerShell**에 붙여 넣으면 됩니다
+(시작 메뉴에서 "PowerShell" 검색 → 실행).
+
+### 1단계. Docker Desktop 설치
+
+1. https://www.docker.com/products/docker-desktop/ 에서 **Download for Windows**를 받아 설치합니다.
+   설치 중 "Use WSL 2" 항목은 켜 둔 채로 진행합니다. 재부팅하라고 하면 재부팅합니다.
+2. Docker Desktop을 실행하고, 왼쪽 아래가 초록색 **Engine running**이 될 때까지 기다립니다.
+   처음 실행 때 WSL 업데이트를 하라고 하면 안내대로 합니다.
+3. 메모리: 이 서비스는 4GB 이상 쓰므로, PC 메모리가 8GB면 다른 프로그램을 줄여 둡니다.
+4. PowerShell에서 확인합니다. 버전 숫자가 나오면 됩니다.
+
+```powershell
+docker compose version
+```
+
+### 2단계. 소스 받기
+
+GitHub 저장소 화면의 **Code → Download ZIP**으로 받아 압축을 풉니다(예: `C:\doc-viewer-ai`).
+Git을 쓴다면 `git clone`으로 받아도 됩니다. 그다음 PowerShell에서 그 폴더로 이동합니다.
+
+```powershell
+cd C:\doc-viewer-ai
+```
+
+### 3단계. 설정 파일(.env) 만들기
+
+```powershell
+copy .env.example .env
+```
+
+로그인 암호화 키를 만듭니다. 아래 명령이 출력한 한 줄(영문·숫자 44자 안팎)을 복사해 둡니다.
+
+```powershell
+docker run --rm alpine sh -c "head -c 32 /dev/urandom | base64"
+```
+
+메모장으로 `.env`를 엽니다.
+
+```powershell
+notepad .env
+```
+
+아래 줄들을 찾아 값을 바꾸고 저장합니다(`=` 앞뒤에 띄어쓰기 없이).
+
+```
+POSTGRES_PASSWORD=아무 긴 문자열
+AUTH_SECRET=위에서 복사한 한 줄
+AUTH_DEV_LOGIN=1
+LLM_PROVIDER=mock
+```
+
+- `AUTH_DEV_LOGIN=1`: Google 설정 없이 이메일만으로 로그인합니다(내 PC에서 써 볼 때만).
+- `LLM_PROVIDER=mock`: Claude API 키 없이 돌려 봅니다. 답변 품질은 낮습니다.
+  Claude로 제대로 쓰려면 `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=발급받은 키`로 바꿉니다
+  (키는 https://console.anthropic.com 에서 발급, 이 파일에만 적고 다른 곳에 올리지 않습니다).
+
+### 4단계. 실행
+
+```powershell
+docker compose up -d --build
+```
+
+처음에는 프로그램(LibreOffice, 한글 글꼴, 임베딩 모델)을 받느라 10~20분 걸립니다.
+끝나면 상태를 확인합니다. 다섯 줄 모두 `Up`(또는 `healthy`)이면 됩니다.
+
+```powershell
+docker compose ps
+```
+
+### 5단계. 브라우저에서 열기
+
+브라우저에서 **http://localhost:3000** 을 엽니다. 이메일을 아무거나 넣고 **개발용 로그인** →
+**내 문서**에서 파일을 끌어다 놓고, 처리가 끝나면 문서를 열거나 **질문** 화면에서 물어봅니다.
+
+### 끄기·다시 켜기·문제가 생겼을 때
+
+| 하고 싶은 일 | 명령 |
+|---|---|
+| 끄기(데이터는 남음) | `docker compose down` |
+| 다시 켜기 | `docker compose up -d` |
+| `.env`를 고친 뒤 반영 | `docker compose up -d --force-recreate` |
+| 소스를 새로 받은 뒤 반영 | `docker compose up -d --build` |
+| 오류 내용 보기 | `docker compose logs --tail 50 web worker` |
+| 데이터까지 모두 지우고 처음부터 | `docker compose down -v` (올린 문서·계정이 모두 사라집니다) |
+
+- `localhost:3000`이 안 열림: `docker compose ps`에서 `web`이 `Up`인지 보고, 막 켰다면 1분쯤 기다립니다.
+- `port is already allocated`: 다른 프로그램이 3000번을 씁니다. `.env`에 `WEB_PORT=3001`을 넣고 다시 켠 뒤 `http://localhost:3001`로 엽니다(이때 `AUTH_URL=http://localhost:3001`도 함께).
+- `.env`를 메모장으로 저장할 때 이름이 `.env.txt`가 되지 않게 합니다(`dir` 명령으로 확인).
+
+## 빠른 시작 (macOS·Linux, 개발자용)
 
 필요한 것: Docker(Compose v2.24 이상).
 
@@ -35,7 +127,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 |---|---|---|
 | `web` | Next.js 16(App Router) 화면 + API, Auth.js 로그인 | 내부 + 외부(Google, Claude) |
 | `worker` | 문서 처리 큐(추출 → 청킹 → 임베딩 → 요약) | 내부 + 외부(Claude) |
-| `converter` | LibreOffice/rhwp 변환 전용, 업로드 파일을 직접 다루는 곳 | **네트워크 없음**, 읽기 전용 루트, 120초 타임아웃 |
+| `converter` | 업로드 파일을 여는 모든 작업(LibreOffice 변환, rhwp, PDF·XLSX·HWPX·HWP 텍스트 추출) | **네트워크 없음**, 읽기 전용 루트, 작업당 120초·1.5GB 제한 |
 | `embed` | 로컬 다국어 임베딩(fastembed, 키 불필요) | 내부 전용 |
 | `db` | Postgres 16 + pgvector + pg_trgm | 내부 전용 |
 
@@ -64,22 +156,69 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 
 ## 확인·평가 스크립트
 
+| 스크립트 | 확인하는 것 |
+|---|---|
+| `node eval/run_eval.mjs` | 정답 20문항 + 문서 밖 5문항의 정답·출처 쪽 일치(SPEC 완료 기준) |
+| `node eval/isolation_test.mjs` | 다른 사용자의 문서·대화 조회·다운로드·삭제·재시도·질문이 모두 404, 다른 출처(CSRF) 요청 403, 탈퇴가 다른 사용자에 영향 없음 |
+| `node eval/deletion_test.mjs --docker` | 문서 삭제·회원 탈퇴(처리 중 탈퇴 포함) 뒤 API·DB 행·파일 볼륨에 데이터가 남지 않음 |
+| `cd worker && pytest -q tests` | 형식별 추출, 표 추출, 청킹, 압축 폭탄 차단 등 워커 단위 테스트 |
+
+세 스크립트 모두 `AUTH_DEV_LOGIN=1`인 로컬 서버에서 실행마다 새 테스트 계정을 만들어 씁니다.
+Node 22가 없으면(Windows 등) Docker로 돌립니다.
+
 ```bash
-node eval/run_eval.mjs
+docker run --rm -v "$PWD:/w" -w /w node:22-bookworm-slim node eval/run_eval.mjs --base http://host.docker.internal:3000
 ```
 
-`/samples`의 가상 문서 7개를 올리고 `eval/questions.json`(정답 20문항 + 문서 밖 5문항)을 `/api/chat`에 보내,
-필수 표현 포함 여부와 출처 쪽 일치 여부를 표로 출력합니다. 결과는 `eval/results/`에 저장됩니다.
-개발 로그인 모드에서는 LLM과 무관한 **검색 재현율**(정답 쪽이 상위 8개 발췌에 들었는지)도 함께 보여 줍니다.
+(Linux에서는 `--add-host host.docker.internal:host-gateway`를 더합니다. PowerShell에서는 `$PWD` 대신 `${PWD}`.)
 
-```bash
-node eval/isolation_test.mjs
-```
+### Claude 키를 넣고 평가하기 (16/20 기준 확인)
 
-사용자 A의 세션으로 B의 문서·대화를 조회·다운로드·삭제·재시도·질문하면 모두 404인지,
-A의 답변·출처·검색 결과에 B의 문서가 나오지 않는지 확인합니다.
+1. `.env`를 고칩니다. 평가 스크립트가 쓰는 개발 로그인은 켜 둡니다(내 PC에서만).
 
-운영 서버(개발 로그인 꺼짐)에 돌릴 때는 브라우저 쿠키를 넘깁니다.
+   ```
+   LLM_PROVIDER=anthropic
+   ANTHROPIC_API_KEY=발급받은 키
+   AUTH_DEV_LOGIN=1
+   ```
+
+2. 설정을 반영합니다.
+
+   ```bash
+   docker compose up -d --force-recreate web worker
+   ```
+
+3. 평가를 돌립니다. 실행마다 새 계정을 만들어 샘플 7개를 올리고(요약도 Claude가 만듦) 25문항을 묻습니다.
+
+   ```bash
+   node eval/run_eval.mjs
+   ```
+
+4. 결과 읽기:
+   - 표의 `답`은 필수 표현(예: "19일", 띄어쓰기 무시)이 답에 다 들어 있는지, `출처`는 정답 문서·쪽이 출처 칩에 있는지입니다. 둘 다 O여야 PASS입니다.
+   - `정답+출처 일치: N/20`이 **16 이상**, `"찾지 못했습니다": 5/5`면 SPEC 완료 기준 통과입니다(스크립트 종료 코드 0).
+   - `검색 재현율`과 `근거 포함`은 LLM과 무관한 지표입니다. 둘이 20/20인데 정답이 낮으면 프롬프트·effort 문제이고, 이 둘이 낮으면 검색·청킹 문제입니다.
+   - 문항별 전체 답변은 `eval/results/<시각>.json`에 남습니다. 실패 문항은 거기서 답과 출처를 확인합니다.
+5. 점수가 모자라면 한 번에 하나씩 바꾸고 다시 돌려 비교합니다: `LLM_EFFORT=high`(답변 effort), `SEARCH_FINAL_K`(발췌 개수, 기본 8),
+   `CHUNK_SIZE`(조각 크기, 기본 800, 바꾸면 문서를 다시 올려야 함), 프롬프트(`web/lib/llm.ts`의 `SYSTEM_PROMPT`).
+
+비용 참고: 한 번 돌리면 질문 25회(각 발췌 8개, 입력 수천 토큰)와 문서 요약 7건이 Claude로 갑니다.
+Anthropic 콘솔의 사용량 화면에서 실제 비용을 확인하고 월 지출 상한을 걸어 두세요.
+
+### mock 정답률 10/20의 원인
+
+mock(`LLM_PROVIDER=mock`)은 키 없이 화면과 자동 테스트를 돌리기 위한 **추출식 흉내**입니다. 질문 낱말이 가장 많이 겹치는
+한 줄과 그 뒤 몇 줄을 그대로 돌려줄 뿐이라, 표의 행·열을 맞춰 읽거나(q02·q06·q12·q14) 두 문서를 합치거나(q18~q20)
+낱말이 다르게 쓰인 문장(q01·q07·q17)은 답하지 못합니다. 검색 재현율(정답 쪽이 발췌에 있음)과 근거 포함(필수 표현이 발췌문에 있음)은
+모두 20/20이므로, 실제 Claude 점수는 키를 넣고 위 절차로 재야 합니다. Claude 답변 품질을 위해 이번에 바꾼 것은 아래와 같습니다.
+
+- **PDF·DOCX 표를 마크다운 표로 추출**: 이전에는 표가 "근속연수 / 연차휴가 일수 / 1 년 / 15 일 …"처럼 한 줄에 한 칸씩 풀려 행·열 관계가 사라졌습니다. 이제 `| 10 년 | 19 일 |`처럼 행이 보존되고, 표 글자가 본문에 두 번 들어가지 않습니다.
+- **표 조각에 표 설명을 붙임**: 표 바로 앞 문단(예: "제21 조(숙박비 기준) 출장 숙박비 상한은 지역별로 아래와 같습니다.")을 표 조각 앞에 넣어 "무엇의 표인지"가 검색과 답변 모두에 남습니다.
+- **프롬프트**: 표 읽는 법, 숫자·단위를 원문 그대로, 여러 부분·여러 문서 질문은 부분마다 근거 번호, 일부만 찾았을 때의 답 방식, 본문에 파일명·쪽을 쓰지 않기(출처 칩이 보여 줌)를 명시했습니다.
+- **대화 기록에서 이전 [n] 표기 제거**: 이전 답의 [1]은 새 질문의 발췌문 1과 다른 조각이라 혼동을 주므로 뺍니다.
+- **출처 처리 버그 수정**: 답에 "찾지 못했습니다" 문구가 일부만 섞여 있어도 출처 칩을 모두 버리던 문제, `[1, 3]` 형식의 출처를 못 읽던 문제를 고쳤습니다.
+
+운영 서버(개발 로그인 꺼짐)에서 평가할 때는 브라우저 쿠키를 넘깁니다(테스트용 계정으로).
 
 ```bash
 SESSION_COOKIE='__Secure-authjs.session-token=...' node eval/run_eval.mjs --base https://docs.example.com
@@ -89,11 +228,7 @@ SESSION_COOKIE='__Secure-authjs.session-token=...' node eval/run_eval.mjs --base
 SESSION_COOKIE_A='__Secure-authjs.session-token=...' SESSION_COOKIE_B='__Secure-authjs.session-token=...' node eval/isolation_test.mjs --base https://docs.example.com
 ```
 
-워커 단위 테스트:
-
-```bash
-cd worker && pip install -r requirements.txt pytest && pytest -q tests
-```
+`deletion_test.mjs`는 계정을 실제로 지우므로 운영 서버에서는 돌리지 않습니다.
 
 ### 로컬에서 확인한 결과 (mock LLM)
 
@@ -101,12 +236,38 @@ cd worker && pip install -r requirements.txt pytest && pytest -q tests
 |---|---|
 | 5개 형식 ready + 뷰어 표시 | 통과 (Playwright로 PDF/DOCX/XLSX 캔버스, HWP/HWPX SVG 확인) |
 | 20쪽 PDF 2분 안에 ready | 통과 (약 2초) |
-| 평가 20문항 중 16 이상 | **mock으로는 10/20.** 검색 재현율은 20/20. 실제 Claude 점수는 키를 넣고 다시 재야 합니다 |
+| 평가 20문항 중 16 이상 | **mock으로는 10/20.** 검색 재현율 20/20, 근거 포함 20/20. 실제 Claude 점수는 키를 넣고 재야 합니다 |
 | 문서 밖 5문항 "찾지 못했습니다" | 5/5 |
-| 사용자 격리 | 16/16 통과 |
-| 삭제 후 데이터 없음 | documents·chunks 0행, 파일 디렉터리 없음, 답변의 인용은 "삭제된 문서"로 바뀜 |
+| 사용자 격리 | 21/21 통과 (CSRF·탈퇴 항목 포함) |
+| 문서 삭제·회원 탈퇴 후 데이터 없음 | 26/26 통과 (DB 7개 테이블 0행, 파일 디렉터리 없음, 처리 중 탈퇴 포함) |
 | 스캔 PDF 배지, 깨진 파일 failed + 다음 문서 처리 | 통과 |
 | 한도 초과 429 | 31번째 질문, 21번째 업로드 429 |
+
+## 회원 탈퇴
+
+상단 **설정** → **회원 탈퇴**에서 "탈퇴"를 입력하고 확인하면, 원본·PDF 변환본(파일 볼륨의 사용자 디렉터리 통째로),
+검색 조각·요약, 대화 기록, 사용량 기록, 계정과 Google 로그인 연결이 모두 바로 지워지고 로그아웃됩니다.
+같은 기능을 `DELETE /api/account`(본문 `{"confirm":"탈퇴"}`)로도 호출할 수 있습니다.
+세션은 JWT라 탈퇴 전에 받은 토큰이 남아 있을 수 있으므로, 모든 API가 매 요청마다 계정이 DB에 있는지 확인해 없으면 401을 돌려줍니다.
+처리 중이던 문서가 있으면 워커가 문서·계정이 사라진 것을 보고 자기가 만든 변환본까지 지웁니다.
+
+## 자체 코드 리뷰에서 고친 것
+
+| 구분 | 문제 | 조치 |
+|---|---|---|
+| 업로드 파일 격리 | PDF·XLSX·HWPX·HWP 텍스트 추출(pymupdf·openpyxl·XML·OLE 파서)이 네트워크와 DB 권한이 있는 워커 안에서 돌았습니다 | 모두 네트워크 없는 변환기 컨테이너의 하위 프로세스로 옮기고, 작업마다 시간(120초)·메모리(1.5GB) 제한 |
+| 업로드 검증 | 압축을 풀면 수 GB가 되는 ZIP(압축 폭탄) DOCX·XLSX·HWPX를 받았습니다 | 압축 해제 크기 합계 1GB 초과면 415 |
+| 업로드 검증 | HWP 본문 압축 해제에 상한이 없었습니다 | 구역당 200MB 상한 |
+| 업로드 검증 | XML을 기본 파서로 읽었습니다(엔티티 확장 공격) | `defusedxml` 사용(openpyxl도 자동으로 사용) |
+| 업로드 검증 | 크기 없는(chunked) 업로드를 메모리에 끝없이 받을 수 있었습니다 | `Content-Length` 없으면 411 |
+| 업로드 검증 | 짧게 잘린 HWP 머리글에서 서버 오류(500) | 범위 검사 후 415 |
+| 권한 | 탈퇴한 계정의 JWT가 계속 통할 수 있었습니다 | 매 요청 계정 존재 확인 |
+| 권한(CSRF) | 쿠키 SameSite=Lax에만 의존했습니다 | 상태를 바꾸는 API는 다른 출처 `Origin`이면 403 |
+| 열린 리디렉션 | 로그인 뒤 `?next=/\evil.example`이 외부 주소로 보낼 수 있었습니다 | 사이트 안 경로만 허용 |
+| 파일 응답 | 올린 파일을 같은 출처에서 그대로 열었습니다 | `Content-Security-Policy: sandbox`, `nosniff` |
+| 입력 제한 | 질문의 문서 지정 목록에 개수 제한이 없었습니다 | 100개 |
+| SQL 인젝션 | 점검 결과 없음: web은 모두 postgres.js 태그 템플릿, worker는 psycopg 매개변수 | — |
+| 비밀값·본문 로그 | 점검 결과 키·본문을 남기는 로그 없음. 오류 로그는 예외 종류·메시지만 | — |
 
 ## 서버 배포 (Caddy + HTTPS)
 
@@ -167,7 +328,7 @@ docker compose up -d
 
 질문 없이 진행하라는 요청에 따라 아래와 같이 정했습니다.
 
-1. **컨테이너 5개.** SPEC의 4개(web, worker, db, 변환) 구성에서, 업로드 파일을 여는 변환기를 네트워크 없는 별도 컨테이너로 떼고(SPEC 주의사항의 "변환기는 네트워크가 막힌 컨테이너"), 키 없이 도는 로컬 임베딩 서비스(`embed`)를 더했습니다.
+1. **컨테이너 5개.** SPEC의 4개(web, worker, db, 변환) 구성에서, 업로드 파일을 여는 모든 작업(변환과 텍스트 추출)을 네트워크 없는 별도 컨테이너로 떼고(SPEC 주의사항의 "변환기는 네트워크가 막힌 컨테이너"), 키 없이 도는 로컬 임베딩 서비스(`embed`)를 더했습니다.
 2. **임베딩 기본값은 로컬 모델**(fastembed, `paraphrase-multilingual-MiniLM-L12-v2`, 384차원). SPEC은 외부 임베딩 API를 상정했지만, 키 없이 돌도록 하라는 요청에 따라 로컬을 기본으로 두고 `openai_compatible` 제공사로 바꿀 수 있게 했습니다.
 3. **LLM 기본 모델은 `claude-opus-5-5`**(`LLM_MODEL`로 변경). 답변 effort `medium`, 요약 `low`. 거절 시 서버 측 fallback(`fallbacks: "default"`)을 켜 두었습니다(`LLM_FALLBACKS=off`로 끔).
 4. **HWP/HWPX 뷰어는 `@rhwp/core`(WASM)로 브라우저에서 쪽 단위 SVG를 그립니다.** 읽기 전용 뷰어로 충분하다고 보고 편집기(iframe) 대신 코어 라이브러리를 썼습니다. 텍스트 추출도 rhwp를 먼저 써서 쪽 번호를 얻고, 실패하면 HWPX는 XML, HWP는 OLE 본문에서 직접 추출합니다.
@@ -179,11 +340,14 @@ docker compose up -d
 10. **개인정보 처리방침·이용약관은 초안**(`/privacy`, `/terms`)이며 시작 화면에 링크와 "문서 내용이 외부 LLM API로 전송됨" 안내를 걸었습니다. 법률 검토가 필요합니다.
 11. 삭제된 문서를 인용한 과거 답변은 본문은 남기고, 출처 칩을 "삭제된 문서"로 바꿉니다(문서 ID·발췌를 남기지 않음).
 12. 로그에는 문서 본문을 남기지 않습니다(오류는 예외 종류만 기록).
+13. **회원 탈퇴는 확인 문구("탈퇴") 입력 후 즉시, 되돌릴 수 없게** 지웁니다. 유예 기간이나 복구 기능은 두지 않았습니다. 같은 이메일로 다시 가입하면 빈 새 계정이 됩니다.
 
 ## 남은 일·한계
 
 - **실제 Claude로 평가하지 못했습니다.** 이 환경에는 API 키가 없어, 가짜 API 서버로 요청 형식(모델, fallback beta, effort, 스트리밍, 구조화 출력, 후속 질문 재작성)과 응답 처리만 확인했습니다. 키를 넣고 `node eval/run_eval.mjs`로 16/20 기준을 확인해야 합니다.
 - **Google 로그인은 리디렉션까지만 확인했습니다**(실제 OAuth 클라이언트 없이 `accounts.google.com`으로 302). 실제 클라이언트로 로그인해 봐야 합니다.
 - **실제 서버 배포는 하지 않았습니다.** Caddy 설정은 검증(`caddy validate`)했고, 로컬 HTTPS(`localhost` 내부 인증서)로 로그인·업로드·SSE 스트리밍·55MB 제한을 확인했습니다.
-- 회원 탈퇴 기능은 SPEC 기능 목록에 없어 만들지 않았습니다(DB는 users 삭제 시 문서·청크·대화가 연쇄 삭제되도록 외래 키를 걸어 두었으나, 파일 정리는 별도 작업이 필요합니다).
+- 개발 로그인(`AUTH_DEV_LOGIN=1`)은 비밀번호가 없으므로 공개된 서버에서는 절대 켜지 않습니다(운영 설정이 강제로 끔).
+- 실패한 문서의 "다시 시도"는 하루 업로드 한도를 쓰지 않습니다. 남용이 보이면 한도에 넣는 것을 검토합니다.
+- 백업 파일(`pg_dump`, 볼륨 백업)에 남은 탈퇴 회원 데이터는 이 기능으로 지워지지 않습니다. 백업 보관 기간을 개인정보 처리방침에 적어야 합니다.
 - rhwp는 개발이 빠른 프로젝트라 표·개체가 복잡한 한글 문서는 원본과 다르게 보일 수 있습니다.
