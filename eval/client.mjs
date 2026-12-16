@@ -2,11 +2,12 @@
 // 로그인: AUTH_DEV_LOGIN=1 인 서버면 이메일로 로그인하고, 아니면 SESSION_COOKIE 환경 변수
 // (브라우저에서 복사한 authjs.session-token=... 값)를 그대로 쓴다.
 export class Client {
-  constructor(base = process.env.BASE_URL || "http://localhost:3000") {
+  constructor(base = process.env.BASE_URL || "http://localhost:3000", sessionCookie = process.env.SESSION_COOKIE) {
     this.base = base.replace(/\/$/, "");
     this.cookies = new Map();
-    if (process.env.SESSION_COOKIE) {
-      for (const kv of process.env.SESSION_COOKIE.split(/;\s*/)) {
+    this.presetSession = Boolean(sessionCookie);
+    if (sessionCookie) {
+      for (const kv of sessionCookie.split(/;\s*/)) {
         const i = kv.indexOf("=");
         if (i > 0) this.cookies.set(kv.slice(0, i), kv.slice(i + 1));
       }
@@ -46,7 +47,12 @@ export class Client {
   }
 
   async login(email) {
-    if (process.env.SESSION_COOKIE) return;
+    if (this.presetSession) {
+      const s = await this.json("/api/auth/session");
+      if (!s.body?.user?.id) throw new Error("SESSION_COOKIE 로 로그인되지 않았습니다.");
+      this.userId = s.body.user.id;
+      return;
+    }
     const { body } = await this.json("/api/auth/csrf");
     const form = new URLSearchParams({ csrfToken: body.csrfToken, email, callbackUrl: this.base + "/docs" });
     const res = await this.req("/api/auth/callback/dev", {
