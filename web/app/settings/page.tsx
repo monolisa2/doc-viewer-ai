@@ -29,7 +29,7 @@ async function deleteAccountAction(_prev: string | null, form: FormData): Promis
 export default async function SettingsPage() {
   const session = await auth();
   const userId = session?.user?.id;
-  if (!userId) redirect("/?next=/settings");
+  if (!userId) redirect("/login?next=/settings");
   const [[stats], usage] = await Promise.all([
     sql<{ docs: number; convs: number; bytes: number }[]>`
       SELECT (SELECT count(*)::int FROM documents WHERE user_id = ${userId}) AS docs,

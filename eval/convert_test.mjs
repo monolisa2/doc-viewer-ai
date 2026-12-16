@@ -1,6 +1,7 @@
 // 파일 변환 점검: 샘플 문서로 지원하는 모든 조합을 변환하고, 결과 파일이 진짜 그 형식인지와
-// 본문 글자가 살아 있는지(워드·HWPX 결과) 확인한다. 다른 사용자의 변환 결과는 404여야 한다.
-// 사용: node eval/convert_test.mjs --base http://localhost:3000   (AUTH_DEV_LOGIN=1 필요)
+// 본문 글자가 살아 있는지(워드·HWPX 결과) 확인한다. 변환은 로그인 없이 쓰므로 A·B는 비회원(쿠키만)이고,
+// 다른 비회원·회원의 변환 결과는 404여야 한다.
+// 사용: node eval/convert_test.mjs --base http://localhost:3000   (회원 확인에 AUTH_DEV_LOGIN=1 필요)
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -9,10 +10,9 @@ import { Client } from "./client.mjs";
 const args = Object.fromEntries(process.argv.slice(2).join(" ").split("--").filter(Boolean).map((s) => s.trim().split(/\s+/)));
 const base = args.base ?? "http://localhost:3000";
 const samples = path.join(import.meta.dirname, "..", "samples");
-const A = new Client(base), B = new Client(base);
+const A = new Client(base, null), B = new Client(base, null), M = new Client(base, null);
 const t = Date.now();
-await A.login(`conv-a-${t}@example.com`);
-await B.login(`conv-b-${t}@example.com`);
+await M.login(`conv-member-${t}@example.com`);
 
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok, detail });
@@ -107,17 +107,33 @@ check("엑셀 → 워드는 지원 안 함(400)", (await submit(A, "2026_예산_
 check("이상한 대상 형식(400)", (await submit(A, "회의록_가상.hwp", "exe")).status === 400);
 check("가짜 파일(415)", (await submit(A, "가짜.pdf", "docx", Buffer.from("hello, not a pdf"))).status === 415);
 
+// 비회원·회원 구분
+const fresh = new Client(base, null);
+const empty = await fresh.json("/api/conversions");
+check("처음 온 비회원: 목록 200·빈 목록·한도 표시", empty.status === 200 && empty.body.conversions.length === 0 && empty.body.guest === true && empty.body.usage.remaining > 0);
+check("비회원 쿠키 없이 남의 변환 조회 404", firstId ? (await fresh.json(`/api/conversions/${firstId}`)).status === 404 : false);
+const mr = await submit(M, "회의록_가상.hwp", "pdf");
+const mc = mr.status === 202 ? await wait(M, mr.body.id) : { status: "x" };
+check("회원도 변환 가능", mc.status === "ready");
+const ml = (await M.json("/api/conversions")).body;
+check("회원 목록에는 회원 것만(비회원 A 것 없음)", ml.guest === false && ml.conversions.some((c) => c.id === mr.body.id) && !ml.conversions.some((c) => c.id === firstId));
+check("비회원 A는 회원 변환 조회 404", (await A.json(`/api/conversions/${mr.body.id}`)).status === 404);
+check("비회원 A는 회원 변환 내려받기 404", (await A.req(`/api/conversions/${mr.body.id}/file`)).status === 404);
+check("회원은 비회원 A 변환 조회 404", (await M.json(`/api/conversions/${firstId}`)).status === 404);
+
 // 격리
 if (firstId) {
-  check("B가 A의 변환 조회 404", (await B.json(`/api/conversions/${firstId}`)).status === 404);
-  check("B가 A의 변환 결과 내려받기 404", (await B.req(`/api/conversions/${firstId}/file`)).status === 404);
-  check("B가 A의 변환 삭제 404", (await B.req(`/api/conversions/${firstId}`, { method: "DELETE" })).status === 404);
-  check("B 목록에 A 변환 없음", !((await B.json("/api/conversions")).body.conversions ?? []).some((c) => c.id === firstId));
+  check("비회원 B가 A의 변환 조회 404", (await B.json(`/api/conversions/${firstId}`)).status === 404);
+  check("비회원 B가 A의 변환 결과 내려받기 404", (await B.req(`/api/conversions/${firstId}/file`)).status === 404);
+  check("비회원 B가 A의 변환 삭제 404", (await B.req(`/api/conversions/${firstId}`, { method: "DELETE" })).status === 404);
+  check("비회원 B 목록에 A 변환 없음", !((await B.json("/api/conversions")).body.conversions ?? []).some((c) => c.id === firstId));
   check("A 변환 삭제 204", (await A.req(`/api/conversions/${firstId}`, { method: "DELETE" })).status === 204);
   check("삭제 뒤 내려받기 404", (await A.req(`/api/conversions/${firstId}/file`)).status === 404);
 }
 
-for (const c of [A, B]) await c.req("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "탈퇴" }) });
+// 뒷정리: 비회원 변환은 지우고, 회원은 탈퇴한다.
+for (const c of (await A.json("/api/conversions")).body.conversions) await A.req(`/api/conversions/${c.id}`, { method: "DELETE" });
+await M.req("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "탈퇴" }) });
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.ok || !r.detail ? "" : "  — " + r.detail}`);
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed}/${results.length} 통과`);

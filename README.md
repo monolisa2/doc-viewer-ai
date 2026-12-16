@@ -1,6 +1,6 @@
 # 문서AI — 파일 변환 + 문서 뷰어 + AI 검색·요약
 
-**워드·PDF·한글(HWP·HWPX) 파일을 서로 바꾸는** 변환 페이지(로그인 후 첫 화면)와,
+**워드·PDF·한글(HWP·HWPX) 파일을 서로 바꾸는** 변환 페이지(첫 화면, **로그인 없이** 사용)와,
 문서를 올리면 웹에서 바로 보고 올린 문서 안에서만 근거를 찾아 출처(문서·쪽)와 함께 답하는 기능이 있습니다.
 처음 요구사항(뷰어+AI)은 [SPEC.md](SPEC.md)에, 변환 기능은 아래 "파일 변환"에 있습니다.
 
@@ -80,7 +80,8 @@ docker compose ps
 
 ### 5단계. 브라우저에서 열기
 
-브라우저에서 **http://localhost:3000** 을 엽니다. 이메일을 아무거나 넣고 **개발용 로그인** →
+브라우저에서 **http://localhost:3000** 을 엽니다. 첫 화면에서 로그인 없이 바로 **파일 변환**을 쓸 수 있습니다.
+문서 보관·질문은 오른쪽 위 **로그인** → 이메일을 아무거나 넣고 **개발용 로그인** →
 **내 문서**에서 파일을 끌어다 놓고, 처리가 끝나면 문서를 열거나 **질문** 화면에서 물어봅니다.
 
 ### 끄기·다시 켜기·문제가 생겼을 때
@@ -155,7 +156,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `EMBEDDING_PROVIDER` | | `local`(기본, 키 없음) 또는 `openai_compatible` |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | | 기본 `paraphrase-multilingual-MiniLM-L12-v2`, 384 |
 | `EMBEDDING_URL`, `EMBEDDING_API_KEY` | 외부 API일 때 | `POST {URL}/embeddings` 형식의 제공사 |
-| `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 |
+| `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT`, `DAILY_GUEST_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 / 20 |
 | `USAGE_TIMEZONE` | | 하루 한도의 날짜 기준, 기본 `Asia/Seoul` |
 | `AUTH_DEV_LOGIN` | | `1`이면 이메일 로그인(개발·자동 테스트 전용). 운영 설정에서는 강제로 꺼집니다 |
 | `DOMAIN`, `ACME_EMAIL` | 운영 예 | HTTPS 도메인과 인증서 알림 메일 |
@@ -166,7 +167,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 |---|---|
 | `node eval/run_eval.mjs` | 정답 20문항 + 문서 밖 5문항의 정답·출처 쪽 일치(SPEC 완료 기준) |
 | `node eval/isolation_test.mjs` | 다른 사용자의 문서·대화 조회·다운로드·삭제·재시도·질문이 모두 404, 다른 출처(CSRF) 요청 403, 탈퇴가 다른 사용자에 영향 없음 |
-| `node eval/convert_test.mjs` | 변환 13가지 조합을 실제로 돌려 결과가 진짜 그 형식인지·본문 글자가 남는지, 지원 안 하는 조합 400, 가짜 파일 415, 다른 사용자 변환 404 |
+| `node eval/convert_test.mjs` | 비회원으로 변환 13가지 조합을 실제로 돌려 결과가 진짜 그 형식인지·본문 글자가 남는지, 지원 안 하는 조합 400, 가짜 파일 415, 다른 비회원·회원 변환 404 |
 | `node eval/conversation_test.mjs` | 대화 이름 바꾸기·삭제, 마지막 답 다시 만들기(앞 메시지는 그대로) |
 | `node eval/related_test.mjs` | 관련 문서 추천: 사본이 1위, 주제가 같은 문서끼리 상위, 무관한 문서 제외, 남의 문서 없음·404 |
 | `node eval/deletion_test.mjs --docker` | 문서 삭제·회원 탈퇴(처리 중 탈퇴 포함) 뒤 API·DB 행·파일 볼륨에 데이터가 남지 않음 |
@@ -305,7 +306,12 @@ Google AI Studio의 무료 등급 키로 실제 LLM 답변·요약과 평가를 
 
 ## 파일 변환 (SPEC 밖, 요청으로 추가)
 
-상단 메뉴 **파일 변환**(`/convert`)에서 파일을 끌어다 놓고 바꿀 형식을 고르면 됩니다. 여러 개를 한 번에 올릴 수 있습니다.
+첫 화면(`/`)에서 **로그인 없이** 파일을 끌어다 놓고 바꿀 형식을 고르면 됩니다. 여러 개를 한 번에 올릴 수 있습니다.
+"내 문서"와 "질문"만 로그인(`/login`)이 필요합니다.
+
+- **비회원 구분:** 처음 변환할 때 브라우저에 추측할 수 없는 무작위 쿠키(`docai_guest`, 7일)를 주고, DB·파일 경로에는 그 해시만 둡니다. 비회원은 같은 브라우저에서 자기 변환만 보고 받을 수 있으며, 다른 비회원·회원의 변환은 404입니다.
+- **비회원 한도:** `DAILY_GUEST_CONVERSION_LIMIT`(기본 20건/일). 서버 배포(Caddy 뒤)에서는 Caddy가 붙여 주는 접속 IP 기준이고, 프록시 없이 띄운 로컬에서는 브라우저(쿠키) 기준입니다. 웹 컨테이너를 Caddy 없이 인터넷에 직접 열면 `X-Forwarded-For`를 속여 한도를 피할 수 있으니 반드시 Caddy 뒤에 두세요.
+- 로그인한 회원의 변환은 회원 한도(`DAILY_CONVERSION_LIMIT`)를 쓰고, 탈퇴하면 함께 지워집니다. 비회원 기록은 로그인해도 계정으로 옮겨지지 않습니다(24시간 뒤 자동 삭제).
 
 | 원본 → | PDF | 워드(DOCX) | 한글(HWPX) | 한글(HWP) |
 |---|---|---|---|---|
