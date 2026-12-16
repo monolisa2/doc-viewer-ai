@@ -34,6 +34,7 @@ export const env = {
   dailyQuestionLimit: num(process.env.DAILY_QUESTION_LIMIT, 30),
   dailyUploadLimit: num(process.env.DAILY_UPLOAD_LIMIT, 20),
   dailyConversionLimit: num(process.env.DAILY_CONVERSION_LIMIT, 30),
+  dailyGuestConversionLimit: num(process.env.DAILY_GUEST_CONVERSION_LIMIT, 20),
   usageTimezone: process.env.USAGE_TIMEZONE ?? "Asia/Seoul",
   // LLM: LLM_PROVIDER 한 줄로 anthropic(Claude) / gemini(Google, 무료 등급 가능) / mock 을 바꾼다.
   llmProvider: llmProvider(),
