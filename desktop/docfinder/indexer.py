@@ -7,7 +7,7 @@ import os
 import re
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +23,9 @@ CHUNK = 500
 OVERLAP = 80
 READERS_N = max(2, min(6, (os.cpu_count() or 4) - 1))   # 함께 읽는 파일 수
 EMBED_BATCH = 128   # 한 번에 뜻 벡터를 붙이는 조각 수
+MAX_CHUNKS = 3000   # 문서 하나에서 담는 조각 수 한도(아주 긴 기록 파일이 색인을 다 차지하지 않게). 약 150만 자
+# 내용이 아직 PC에 없는(클라우드에만 있는) 파일: 읽으면 전부 내려받게 되므로 건너뛴다.
+CLOUD_ONLY = 0x1000 | 0x40000 | 0x400000   # OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS
 # 사용자 문서가 아닌 폴더는 건너뛴다.
 SKIP_DIRS = {
     "node_modules", ".git", ".svn", "__pycache__", "$recycle.bin", "system volume information", "appdata",
@@ -100,7 +103,7 @@ class Indexer:
         self.lock = threading.Lock()
         self.stop_flag = threading.Event()
         self.exclude: list[str] = []
-        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0}
+        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0, "cloud": 0, "started": 0}
 
     def excluded(self, name: str) -> bool:
         """사용자가 빼 둔 이름인지. 줄마다 하나: 폴더·파일 이름 또는 *.tmp 같은 모양."""
@@ -129,11 +132,8 @@ class Indexer:
             self.stop_flag.clear()
             self.exclude = [x.strip().lower() for x in (self.store.get("exclude") or "").splitlines() if x.strip()][:200]
             st = self.status
-            st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0)
-            if winapi.WIN and self.store.get("ocr_scans", "1") == "1" and self.store.get("ocr_pass") != "1":
-                # 글자 읽기가 생기기 전에 '글자 없음'으로 적어 둔 스캔 문서를 한 번 다시 읽는다.
-                self.store.delete_files([r["id"] for r in self.store.q("SELECT id FROM files WHERE status = 'error' AND error LIKE '%글자가 없는%'")])
-                self.store.set("ocr_pass", "1")
+            st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0, cloud=0, started=time.time())
+            cloud = 0
             images_on = winapi.WIN and self.store.get("ocr_images", "0") == "1"
             known = self.store.known()
             seen: set[str] = set()
@@ -153,6 +153,9 @@ class Indexer:
                 seen.add(key)
                 if s.st_size > MAX_FILE or (is_image and not IMAGE_MIN <= s.st_size <= IMAGE_MAX):
                     continue
+                if getattr(s, "st_file_attributes", 0) & CLOUD_ONLY:
+                    cloud += 1
+                    continue
                 old = known.get(key)
                 if old and old[1] == s.st_size and abs(old[2] - s.st_mtime) < 1e-3:
                     continue
@@ -166,15 +169,12 @@ class Indexer:
             st.update(phase="index", total=len(todo))
             pics = [t for t in todo if t[0].suffix.lower() in IMAGE_EXT]
             todo = [t for t in todo if t[0].suffix.lower() not in IMAGE_EXT]
+            st["cloud"] = cloud
             if todo:
                 with ThreadPoolExecutor(max_workers=READERS_N, thread_name_prefix="moa-read") as pool:
-                    for i in range(0, len(todo), READERS_N * 4):
-                        if self.stop_flag.is_set():
-                            break
-                        part = todo[i:i + READERS_N * 4]
-                        st["current"] = part[0][0].name
-                        for _ in pool.map(lambda t: self.index_file(*t), part):
-                            st["done"] += 1
+                    # 느린 파일 하나가 다른 파일을 막지 않게, 끝나는 대로 센다.
+                    for _ in as_completed([pool.submit(self.index_file, *t) for t in todo]):
+                        st["done"] += 1
             # 그림 속 글자: 여러 장씩 묶어 Windows 글자 인식에 넘긴다.
             for i in range(0, len(pics), IMAGE_BATCH):
                 if self.stop_flag.is_set():
@@ -184,6 +184,7 @@ class Indexer:
                 self.index_images(part)
                 st["done"] += len(part)
             st["last_added"] = st["done"]
+            self.ocr_scanned()
             # 2단계: 뜻 벡터를 뒤에서 채운다(중간에 꺼도 다음에 이어서).
             self.embed_pending()
             return True
@@ -192,6 +193,9 @@ class Indexer:
             self.lock.release()
 
     def index_file(self, p: Path, size: int, mtime: float):
+        if self.stop_flag.is_set():
+            return
+        self.status["current"] = p.name
         kind = file_type(p) or "txt"
         chunks: list[tuple[str | None, str, bytes | None]] = []
         error = None
@@ -199,19 +203,36 @@ class Indexer:
             for part in read(p):
                 for c in chunk_text(part.text):
                     chunks.append((part.where, c, None))
+                if len(chunks) >= MAX_CHUNKS:
+                    chunks = chunks[:MAX_CHUNKS]
+                    break
             if not chunks:
                 error = "읽을 수 있는 글자가 없습니다."
         except ReadError as e:
             error = str(e)
         except Exception as e:  # 파일 하나 때문에 전체가 멈추지 않게
             error = f"읽는 중 오류: {type(e).__name__}"
-        if not chunks and kind == "pdf" and "글자가 없는" in (error or "") and winapi.WIN and self.store.get("ocr_scans", "1") == "1":
-            for part in ocr_pdf(p):
-                for c in chunk_text(part.text):
-                    chunks.append((f"{part.where} · 스캔", c, None))
-            if chunks:
-                error = None
         self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), chunks, error)
+
+    def ocr_scanned(self):
+        """글자가 없는(스캔한) PDF 를 글자 인식으로 읽는다. 오래 걸리므로 보통 문서를 다 읽은 뒤에 한다."""
+        if not (winapi.WIN and self.store.get("ocr_scans", "1") == "1"):
+            return
+        rows = self.store.q("SELECT path, name, size, mtime FROM files WHERE status = 'error' AND error LIKE '글자가 없는%' ORDER BY mtime DESC")
+        if not rows:
+            return
+        st = self.status
+        st.update(phase="ocr", done=0, total=len(rows), current="")
+        for r in rows:
+            if self.stop_flag.is_set():
+                break
+            st["current"] = r["name"]
+            p = Path(r["path"])
+            chunks = [(f"{part.where} · 스캔", c, None) for part in ocr_pdf(p) for c in chunk_text(part.text)][:MAX_CHUNKS]
+            # 못 읽었으면 다른 말로 적어 두어 다음에 또 시도하지 않는다(파일이 바뀌면 다시 읽는다).
+            self.store.save_file(r["path"], r["name"], "pdf", r["size"], r["mtime"], time.time(), chunks,
+                                 None if chunks else "스캔한 문서인데 글자를 읽어 내지 못했습니다.")
+            st["done"] += 1
 
     def index_images(self, part: list[tuple[Path, int, float]]):
         r = winapi.ocr_many([p for p, _, _ in part])
@@ -231,15 +252,20 @@ class Indexer:
         total = self.store.count_pending()
         if not total:
             return
-        st.update(phase="embed", done=0, total=total, current="")
+        st.update(phase="embed", done=0, total=total, current="", started=time.time())
         while not self.stop_flag.is_set():
-            rows = self.store.pending_embs(EMBED_BATCH)
-            if not rows:
+            ids = self.store.pending_ids(EMBED_BATCH * 40)   # 순서 매기기는 가끔만(조각이 수십만 개여도 느려지지 않게)
+            if not ids:
                 break
-            st["current"] = rows[0]["name"]
-            vecs = self.embedder.encode([f"{Path(r['name']).stem}\n{r['text']}" for r in rows])
-            self.store.set_embs([(r["id"], v.astype(np.float16).tobytes()) for r, v in zip(rows, vecs)])
-            st["done"] = min(total, st["done"] + len(rows))
+            for i in range(0, len(ids), EMBED_BATCH):
+                if self.stop_flag.is_set():
+                    break
+                rows = self.store.chunks_for_embed(ids[i:i + EMBED_BATCH])
+                if rows:
+                    st["current"] = rows[0]["name"]
+                    vecs = self.embedder.encode([f"{Path(r['name']).stem}\n{r['text']}" for r in rows])
+                    self.store.set_embs([(r["id"], v.astype(np.float16).tobytes()) for r, v in zip(rows, vecs)])
+                st["done"] = min(total, st["done"] + len(ids[i:i + EMBED_BATCH]))
 
 
 class AutoIndexer(threading.Thread):

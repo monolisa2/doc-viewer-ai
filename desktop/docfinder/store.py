@@ -55,6 +55,9 @@ END;
 """
 
 
+EMBED_PER_FILE = 80   # 문서 하나에서 뜻 벡터를 붙이는 조각 수(앞에서부터, 약 4만 자)
+
+
 def flatten(s: str) -> str:
     """공백을 모두 빼고 영문은 소문자로. 키워드 비교용."""
     return re.sub(r"\s+", "", s).lower()
@@ -77,6 +80,7 @@ class Store:
             self.conn.execute("UPDATE chunks SET eseq = id WHERE emb IS NOT NULL")
         self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_eseq ON chunks(eseq)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_noemb ON chunks(id) WHERE emb IS NULL")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS files_status ON files(status)")
         self.eseq = self.conn.execute("SELECT coalesce(max(eseq), 0) FROM chunks").fetchone()[0]
         self.removed = 0  # 지운 조각 수(검색 쪽이 벡터 캐시를 언제 새로 짤지 정하는 데 씀)
 
@@ -157,13 +161,19 @@ class Store:
             self.version += 1
 
     # ---- 뜻 벡터(나중에 붙이기)
-    def pending_embs(self, limit: int) -> list[sqlite3.Row]:
-        """아직 뜻 벡터가 없는 조각(최근에 고친 문서 먼저)."""
-        return self.q("SELECT c.id, c.text, f.name FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.emb IS NULL "
-                      "ORDER BY f.mtime DESC, c.id LIMIT ?", (limit,))
+    def pending_ids(self, limit: int) -> list[int]:
+        """아직 뜻 벡터가 없는 조각(최근에 고친 문서 먼저). 문서마다 앞쪽 EMBED_PER_FILE 조각까지만 뜻 벡터를 붙인다:
+        아주 긴 문서도 낱말로는 끝까지 찾아지고, 뜻으로 찾기는 앞부분에서 된다."""
+        return [r["id"] for r in self.q(
+            "SELECT c.id FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.emb IS NULL AND c.seq < ? ORDER BY f.mtime DESC, c.id LIMIT ?",
+            (EMBED_PER_FILE, limit))]
+
+    def chunks_for_embed(self, ids: list[int]) -> list[sqlite3.Row]:
+        marks = ",".join("?" * len(ids))
+        return self.q(f"SELECT c.id, c.text, f.name FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.emb IS NULL AND c.id IN ({marks})", ids)
 
     def count_pending(self) -> int:
-        return self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL")[0]["n"]
+        return self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL AND seq < ?", (EMBED_PER_FILE,))[0]["n"]
 
     def set_embs(self, rows: list[tuple[int, bytes]]):
         with self.lock:
@@ -240,7 +250,7 @@ class Store:
     def stats(self) -> dict:
         r = self.q("SELECT count(*) AS n, sum(status='ok') AS ok, sum(status='error') AS err FROM files")[0]
         c = self.q("SELECT count(*) AS n FROM chunks")[0]
-        e = self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL")[0]
+        e = self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL AND seq < ?", (EMBED_PER_FILE,))[0]
         n = self.q("SELECT count(*) AS n FROM names")[0]
         return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "pending": e["n"] or 0, "names": n["n"] or 0}
 
