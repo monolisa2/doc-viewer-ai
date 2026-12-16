@@ -46,6 +46,9 @@ export const GET = handle(async (req: Request, { params }: { params: Promise<{ i
       "Content-Length": String(file.size),
       "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(name)}`,
       "Cache-Control": "private, no-store",
+      // 올린 파일은 신뢰할 수 없다. 브라우저가 열더라도 스크립트·폼·같은 출처 권한 없이 열리게 한다.
+      "Content-Security-Policy": "sandbox",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 });

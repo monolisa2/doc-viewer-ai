@@ -62,8 +62,25 @@ for (const q of ["1월 경영회의에서 채용을 승인한 인원은 몇 명�
     (r.answer ?? r.error ?? "").replace(/\s+/g, " ").slice(0, 60));
 }
 
+// 다른 사이트에서 A의 쿠키로 보낸 요청(CSRF)은 거절한다.
+check("다른 출처 Origin 의 업로드 거절(403)", (await A.req("/api/documents", {
+  method: "POST", headers: { origin: "https://evil.example" }, body: new FormData(),
+})).status === 403);
+check("다른 출처 Origin 의 질문 거절(403)", (await A.req("/api/chat", {
+  method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json" }, body: JSON.stringify({ question: "x" }),
+})).status === 403);
+
 // A의 시도 뒤에도 B의 문서는 그대로 남아 있어야 한다.
 check("B 문서는 그대로 남아 있음", (await B.json(`/api/documents/${docB.id}`)).status === 200);
+
+// A가 탈퇴해도 B의 문서·대화는 그대로다(개발 로그인으로 만든 테스트 계정일 때만 — 운영 계정은 지우지 않는다).
+if (!process.env.SESSION_COOKIE_A) {
+  const del = await A.req("/api/account", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ confirm: "탈퇴" }) });
+  check("A 탈퇴 204", del.status === 204);
+  check("A 탈퇴 뒤 B 문서·대화 그대로",
+    (await B.json(`/api/documents/${docB.id}`)).status === 200 && (await B.json(`/api/conversations/${qB.conversationId}`)).status === 200);
+  check("A 탈퇴 뒤 A의 옛 세션으로 B 문서 접근 불가", (await A.json(`/api/documents/${docB.id}`)).status === 401);
+}
 
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail ? `  (${r.detail})` : ""}`);
 const failed = results.filter((r) => !r.ok).length;

@@ -40,7 +40,10 @@ for (const q of set.questions) {
   const sourceOk = q.sources.every((s) =>
     (r.citations ?? []).some((c) => c.documentId === byName.get(s.document)?.id && c.page === s.page));
   const retrieved = r.retrieved ? q.sources.every((s) => r.retrieved.some((x) => x.filename === s.document && x.page === s.page)) : null;
-  rows.push({ id: q.id, kind: (q.tags ?? []).join(",") || "-", retrieved, answerOk: !missing.length, sourceOk, pass: !missing.length && sourceOk,
+  // 근거 포함: 정답에 들어가야 할 표현이 LLM에 넘긴 발췌문 안에 모두 있는가(있으면 LLM이 답할 수 있는 상태)
+  const ctx = r.retrieved ? norm(r.retrieved.map((x) => x.content ?? "").join("\n")) : null;
+  const grounded = ctx == null ? null : q.must_include.every((m) => ctx.includes(norm(m)));
+  rows.push({ id: q.id, kind: (q.tags ?? []).join(",") || "-", retrieved, grounded, answerOk: !missing.length, sourceOk, pass: !missing.length && sourceOk,
     answer, citations: (r.citations ?? []).map((c) => `${c.filename}:${c.page ?? c.locator}`), error: r.error ?? null, question: q.question });
 }
 for (const q of set.not_found) {
@@ -61,6 +64,9 @@ const nfScore = nf.filter((r) => r.pass).length;
 const withRet = answerable.filter((r) => r.retrieved !== null);
 if (withRet.length) console.log(`\n검색 재현율(정답 위치가 상위 8개 발췌에 포함, LLM과 무관): ${withRet.filter((r) => r.retrieved).length}/${withRet.length}` +
   ` 누락: ${withRet.filter((r) => !r.retrieved).map((r) => r.id).join(", ") || "없음"}`);
+const withCtx = answerable.filter((r) => r.grounded !== null);
+if (withCtx.length) console.log(`근거 포함(필수 표현이 모두 발췌문 안에 있음, LLM과 무관): ${withCtx.filter((r) => r.grounded).length}/${withCtx.length}` +
+  ` 누락: ${withCtx.filter((r) => !r.grounded).map((r) => r.id).join(", ") || "없음"}`);
 console.log(`\n정답+출처 일치: ${score}/${answerable.length} (기준 16 이상) ${score >= 16 ? "통과" : "미달"}`);
 console.log(`"찾지 못했습니다": ${nfScore}/${nf.length} (기준 ${nf.length}) ${nfScore === nf.length ? "통과" : "미달"}`);
 

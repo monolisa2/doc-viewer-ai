@@ -4,3 +4,4 @@ openpyxl==3.1.*
 olefile==0.47
 anthropic==2.21.*
 fastembed==0.8.*
+defusedxml==0.7.*

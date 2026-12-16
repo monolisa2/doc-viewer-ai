@@ -7,8 +7,7 @@ from .chunking import chunk_blocks
 from .convert_client import run_job
 from .embeddings import embed, to_pgvector
 from .errors import UserFacingError
-from .extract import (Block, attach_sheet_pages, hwp_ole_blocks, hwpx_xml_blocks, pdf_blocks, pdf_page_texts,
-                      rhwp_blocks, xlsx_blocks)
+from .extract import Block, rhwp_blocks
 from .storage import converted_key, get_storage
 from .summarize import summarize
 
@@ -20,6 +19,23 @@ class Extracted:
         self.blocks = blocks
         self.page_count = page_count
         self.pdf_path = pdf_path
+
+
+def _isolated_extract(kind: str, data: bytes, ext: str, pdf: bytes | None = None) -> tuple[list[Block], int]:
+    """업로드 파일을 여는 파서는 네트워크 없는 변환기 컨테이너에서만 돌린다(워커는 DB·외부 API에 닿으므로)."""
+    params = {"kind": kind}
+    extra = None
+    if pdf is not None:
+        params["pdf"] = "converted.pdf"
+        extra = {"converted.pdf": pdf}
+    res = run_job("extract", data, ext, params=params, extra_files=extra)
+    try:
+        out = json.loads(res.output.read_text())
+    finally:
+        res.cleanup()
+    blocks = [Block(text=b["text"], page=b.get("page"), locator=b.get("locator"), table=bool(b.get("table")))
+              for b in out.get("blocks", [])]
+    return blocks, int(out.get("page_count") or 0)
 
 
 def _office_to_pdf(doc: dict, data: bytes) -> tuple[bytes, str]:
@@ -43,8 +59,8 @@ def _hwp(doc: dict, data: bytes) -> Extracted:
     except UserFacingError as e:
         log.info("rhwp failed for %s (%s); falling back", doc["id"], e)
     # 대체 수단: HWPX 는 섹션 XML 직접 파싱, HWP 는 OLE 레코드 직접 파싱(pyhwp 방식)
-    blocks = hwpx_xml_blocks(data) if doc["file_type"] == "hwpx" else hwp_ole_blocks(data)
-    sections = len({b.locator for b in blocks}) or 1
+    kind = "hwpx_xml" if doc["file_type"] == "hwpx" else "hwp_ole"
+    blocks, sections = _isolated_extract(kind, data, doc["file_type"])
     return Extracted(blocks, sections, None)
 
 
@@ -52,18 +68,16 @@ def extract(doc: dict) -> Extracted:
     data = get_storage().read(doc["original_path"])
     t = doc["file_type"]
     if t == "pdf":
-        blocks, pages = pdf_blocks(data)
+        blocks, pages = _isolated_extract("pdf", data, "pdf")
         return Extracted(blocks, pages, None)
     if t == "docx":
         pdf, key = _office_to_pdf(doc, data)
-        blocks, pages = pdf_blocks(pdf)
+        blocks, pages = _isolated_extract("pdf", pdf, "pdf")
         return Extracted(blocks, pages, key)
     if t == "xlsx":
         pdf, key = _office_to_pdf(doc, data)
-        texts = pdf_page_texts(pdf)
-        blocks = xlsx_blocks(data)
-        attach_sheet_pages(blocks, texts)
-        return Extracted(blocks, len(texts), key)
+        blocks, pages = _isolated_extract("xlsx", data, "xlsx", pdf)
+        return Extracted(blocks, pages, key)
     if t in ("hwp", "hwpx"):
         return _hwp(doc, data)
     raise UserFacingError("지원하지 않는 형식입니다.")

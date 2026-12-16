@@ -10,12 +10,12 @@ export type Citation = {
   snippet: string;
 };
 
-/** 답에 쓰인 [n] 을 발췌문의 문서 ID·쪽 번호로 바꾼다. 쓰인 번호만, 처음 나온 순서대로. */
+/** 답에 쓰인 [n]·[1, 3] 을 발췌문의 문서 ID·쪽 번호로 바꾼다. 쓰인 번호만, 처음 나온 순서대로. */
 export function extractCitations(answer: string, excerpts: Excerpt[]): Citation[] {
   const seen = new Set<number>();
   const out: Citation[] = [];
-  for (const m of answer.matchAll(/\[(\d{1,2})\]/g)) {
-    const n = Number(m[1]);
+  const nums = [...answer.matchAll(/\[(\d{1,2}(?:\s*,\s*\d{1,2})*)\]/g)].flatMap((m) => m[1].split(",").map(Number));
+  for (const n of nums) {
     const e = excerpts[n - 1];
     if (!e || seen.has(n)) continue;
     seen.add(n);
