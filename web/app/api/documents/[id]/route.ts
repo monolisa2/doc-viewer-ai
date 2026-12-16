@@ -31,7 +31,7 @@ export const DELETE = handle(async (_req: Request, { params }: Ctx) => {
                THEN jsonb_build_object('n', c->'n', 'deleted', true)
                ELSE c END ORDER BY ord), '[]'::jsonb)
         FROM jsonb_array_elements(citations) WITH ORDINALITY AS t(c, ord))
-      WHERE user_id = ${userId} AND citations @> ${sql.json([{ documentId: id }])}`;
+      WHERE user_id = ${userId} AND citations @> ${JSON.stringify([{ documentId: id }])}::jsonb`;
   });
   await getStorage().deletePrefix(docPrefix(userId, id));
   return new NextResponse(null, { status: 204 });

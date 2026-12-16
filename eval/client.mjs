@@ -96,6 +96,7 @@ export class Client {
       if (ev === "token") { out.answer += d.t; out.tokens++; }
       else if (ev === "citations") out.citations = d.citations;
       else if (ev === "meta") out.conversationId = d.conversationId;
+      else if (ev === "retrieved") out.retrieved = d.sources;
       else if (ev === "error") out.error = d.error;
     }
     return out;
