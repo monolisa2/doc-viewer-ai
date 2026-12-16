@@ -1,7 +1,8 @@
-# 문서AI — 문서 뷰어 + AI 검색·요약 (MVP)
+# 문서AI — 파일 변환 + 문서 뷰어 + AI 검색·요약
 
-PDF, HWP, HWPX, DOCX, XLSX 문서를 올리면 웹에서 바로 보고, 올린 문서 안에서만 근거를 찾아
-출처(문서·쪽)와 함께 답하는 서비스입니다. 요구사항은 [SPEC.md](SPEC.md)에 있습니다.
+**워드·PDF·한글(HWP·HWPX) 파일을 서로 바꾸는** 변환 페이지(로그인 후 첫 화면)와,
+문서를 올리면 웹에서 바로 보고 올린 문서 안에서만 근거를 찾아 출처(문서·쪽)와 함께 답하는 기능이 있습니다.
+처음 요구사항(뷰어+AI)은 [SPEC.md](SPEC.md)에, 변환 기능은 아래 "파일 변환"에 있습니다.
 
 ## Windows에서 처음 실행하기 (초보자용)
 
@@ -154,7 +155,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `EMBEDDING_PROVIDER` | | `local`(기본, 키 없음) 또는 `openai_compatible` |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | | 기본 `paraphrase-multilingual-MiniLM-L12-v2`, 384 |
 | `EMBEDDING_URL`, `EMBEDDING_API_KEY` | 외부 API일 때 | `POST {URL}/embeddings` 형식의 제공사 |
-| `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT` | | 50 / 30 / 20 |
+| `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 |
 | `USAGE_TIMEZONE` | | 하루 한도의 날짜 기준, 기본 `Asia/Seoul` |
 | `AUTH_DEV_LOGIN` | | `1`이면 이메일 로그인(개발·자동 테스트 전용). 운영 설정에서는 강제로 꺼집니다 |
 | `DOMAIN`, `ACME_EMAIL` | 운영 예 | HTTPS 도메인과 인증서 알림 메일 |
@@ -165,6 +166,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 |---|---|
 | `node eval/run_eval.mjs` | 정답 20문항 + 문서 밖 5문항의 정답·출처 쪽 일치(SPEC 완료 기준) |
 | `node eval/isolation_test.mjs` | 다른 사용자의 문서·대화 조회·다운로드·삭제·재시도·질문이 모두 404, 다른 출처(CSRF) 요청 403, 탈퇴가 다른 사용자에 영향 없음 |
+| `node eval/convert_test.mjs` | 변환 13가지 조합을 실제로 돌려 결과가 진짜 그 형식인지·본문 글자가 남는지, 지원 안 하는 조합 400, 가짜 파일 415, 다른 사용자 변환 404 |
 | `node eval/conversation_test.mjs` | 대화 이름 바꾸기·삭제, 마지막 답 다시 만들기(앞 메시지는 그대로) |
 | `node eval/related_test.mjs` | 관련 문서 추천: 사본이 1위, 주제가 같은 문서끼리 상위, 무관한 문서 제외, 남의 문서 없음·404 |
 | `node eval/deletion_test.mjs --docker` | 문서 삭제·회원 탈퇴(처리 중 탈퇴 포함) 뒤 API·DB 행·파일 볼륨에 데이터가 남지 않음 |
@@ -300,6 +302,22 @@ Google AI Studio의 무료 등급 키로 실제 LLM 답변·요약과 평가를 
 | 문서 삭제·회원 탈퇴 후 데이터 없음 | 26/26 통과 (DB 7개 테이블 0행, 파일 디렉터리 없음, 처리 중 탈퇴 포함) |
 | 스캔 PDF 배지, 깨진 파일 failed + 다음 문서 처리 | 통과 |
 | 한도 초과 429 | 31번째 질문, 21번째 업로드 429 |
+
+## 파일 변환 (SPEC 밖, 요청으로 추가)
+
+상단 메뉴 **파일 변환**(`/convert`)에서 파일을 끌어다 놓고 바꿀 형식을 고르면 됩니다. 여러 개를 한 번에 올릴 수 있습니다.
+
+| 원본 → | PDF | 워드(DOCX) | 한글(HWPX) | 한글(HWP) |
+|---|---|---|---|---|
+| 워드(DOCX) | ✅ | — | ✅ PDF 거침 | ✅ PDF 거침 |
+| 엑셀(XLSX) | ✅ | — | — | — |
+| PDF | — | ✅ | ✅ | ✅ |
+| 한글(HWP) | ✅ | ✅ PDF 거침 | ✅ (실패하면 PDF 거침) | — |
+| 한글(HWPX) | ✅ | ✅ PDF 거침 | — | ✅ (실패하면 PDF 거침) |
+
+- 변환은 모두 이 서버 안(네트워크가 막힌 `converter` 컨테이너)에서 하고 외부로 보내지 않습니다. 워드·엑셀→PDF와 PDF→워드는 LibreOffice, 한글 읽기·쓰기는 rhwp, 한글→PDF는 rhwp가 그린 쪽 그림(SVG)을 PDF로 묶습니다(글자 선택 가능).
+- **품질 한계:** "PDF 거침" 표시와 PDF→워드·한글은 모양을 그대로 옮기는 방식이라, 결과 문서의 글이 글상자로 나뉘어 고치기 불편할 수 있습니다. 화면에도 같은 안내가 나옵니다. 스캔 PDF는 글자 인식(OCR)을 하지 않아 그림으로만 옮겨집니다.
+- 하루 변환 한도 `DAILY_CONVERSION_LIMIT`(기본 30건), 파일당 `MAX_UPLOAD_MB`. 원본은 변환이 끝나면 바로 지우고, 결과는 **24시간 뒤 자동 삭제**합니다. 회원 탈퇴 때 함께 지워집니다.
 
 ## 화면 편의 기능 (SPEC 밖, 요청으로 추가)
 
