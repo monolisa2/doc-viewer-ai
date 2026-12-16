@@ -2,7 +2,7 @@ import { handle, HttpError, isUuid, notFound, requireUserId } from "@/lib/api";
 import { sql } from "@/lib/db";
 import { consume, refund } from "@/lib/usage";
 import { hybridSearch } from "@/lib/search";
-import { NOT_FOUND, rewriteQuestion, streamAnswer, type Turn } from "@/lib/llm";
+import { NOT_FOUND, isNotFoundAnswer, rewriteQuestion, streamAnswer, type Turn } from "@/lib/llm";
 import { extractCitations } from "@/lib/citations";
 import { env } from "@/lib/env";
 
@@ -30,6 +30,7 @@ export const POST = handle(async (req: Request) => {
   if (body.documentIds != null) {
     if (!Array.isArray(body.documentIds) || body.documentIds.some((d) => typeof d !== "string" || !isUuid(d))) throw notFound();
     documentIds = [...new Set(body.documentIds as string[])];
+    if (documentIds.length > 100) throw new HttpError(400, "문서는 한 번에 100개까지 고를 수 있습니다.");
     if (documentIds.length) {
       const own = await sql`SELECT id FROM documents WHERE user_id = ${userId} AND id = ANY(${documentIds}::uuid[])`;
       if (own.length !== documentIds.length) throw notFound();
@@ -68,8 +69,8 @@ export const POST = handle(async (req: Request) => {
         send("meta", { conversationId: convId });
         const standalone = await rewriteQuestion(history, question);
         const excerpts = await hybridSearch(userId, standalone, documentIds);
-        // 개발 로그인 모드(로컬 평가)에서만 검색 결과 위치를 알려 검색 재현율을 따로 잴 수 있게 한다.
-        if (env.devLogin) send("retrieved", { sources: excerpts.map((e) => ({ filename: e.filename, page: e.page })) });
+        // 개발 로그인 모드(로컬 평가)에서만 검색 결과(위치·본문)를 알려 LLM과 무관한 검색 품질을 따로 잴 수 있게 한다.
+        if (env.devLogin) send("retrieved", { sources: excerpts.map((e) => ({ filename: e.filename, page: e.page, content: e.content })) });
         let answer = "";
         for await (const t of streamAnswer(history, question, excerpts)) {
           answer += t;
@@ -77,7 +78,8 @@ export const POST = handle(async (req: Request) => {
           send("token", { t });
         }
         answer = answer.trim() || NOT_FOUND;
-        const citations = answer.includes(NOT_FOUND) ? [] : extractCitations(answer, excerpts);
+        // 부분 답변("…그 부분은 찾지 못했습니다")도 출처를 살린다. 답 전체가 '찾지 못했습니다'일 때만 출처가 없다.
+        const citations = isNotFoundAnswer(answer) ? [] : extractCitations(answer, excerpts);
         send("citations", { citations });
         const saved = await sql.begin(async (tx) => {
           await tx`INSERT INTO messages (conversation_id, user_id, role, content) VALUES (${convId}, ${userId}, 'user', ${question})`;
