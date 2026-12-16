@@ -220,15 +220,32 @@
     <section class="view" id="view-notes" hidden>
       <div class="notes">
         <div class="notes-list">
-          <div class="notes-top"><h1>메모</h1><span><button class="btn" id="noteExport" title="모든 메모를 텍스트 파일로 저장">내보내기</button> <button class="btn primary" id="noteNew" data-testid="note-new">새 메모</button></span></div>
+          <div class="notes-top"><h1>메모</h1><span><button class="btn primary" id="noteNew" data-testid="note-new">새 메모</button></span></div>
+          <div class="notes-rec">
+            <button class="btn" id="speechPick" data-testid="speech-pick" title="전화기나 녹음기로 녹음한 파일을 글로 받아씁니다">🎙 녹음 파일 받아쓰기</button>
+            <button class="btn" id="speechRec" data-testid="speech-rec" title="이 PC의 마이크로 녹음하고 받아씁니다">● 지금 녹음</button>
+            <input type="file" id="speechFile" accept="audio/*,video/*,.m4a,.mp3,.wav,.amr,.3gp,.ogg,.opus,.flac,.wma,.aac" hidden>
+          </div>
+          <div class="speech-box" id="speechBox" hidden data-testid="speech-box"><strong id="speechText"></strong><div class="bar"><div id="speechBar"></div></div></div>
           <input id="noteSearch" type="search" placeholder="메모에서 찾기" aria-label="메모에서 찾기">
+          <div class="note-groups" id="noteGroups" data-testid="note-groups"></div>
           <div id="noteList" data-testid="note-list"></div>
+          <button class="link" id="noteExport" title="모든 메모를 텍스트 파일로 저장">메모 모두 내보내기</button>
         </div>
         <div class="notes-edit" id="noteEdit" hidden>
           <div class="notes-bar">
             <input id="noteTitle" placeholder="제목" aria-label="제목" data-testid="note-title">
             <button class="btn" id="notePin">고정</button>
             <button class="btn danger" id="noteDelete">지우기</button>
+          </div>
+          <div class="notes-meta">
+            <label>그룹<input id="noteGrp" list="noteGrpList" placeholder="없음" maxlength="60" data-testid="note-grp"><datalist id="noteGrpList"></datalist></label>
+            <label>알림<input id="noteAlarm" type="datetime-local" data-testid="note-alarm"></label>
+            <span class="ed-gap"></span>
+            <span class="note-ai" id="noteAi"><span class="muted">AI로</span>
+              <button class="btn" data-ai="summary" data-testid="note-summary">요약하기</button>
+              <button class="btn" data-ai="minutes" data-testid="note-minutes">회의록 만들기</button>
+              <button class="btn" data-ai="tidy">글 다듬기</button></span>
           </div>
           <textarea id="noteBody" placeholder="여기에 적어 두세요. 적는 대로 저장됩니다." aria-label="내용" data-testid="note-body"></textarea>
           <div class="notes-foot muted" id="noteState"></div>

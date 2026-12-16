@@ -626,15 +626,20 @@
   hooks.show.push((v) => { if (v === "clean") loadClean(); if (v === "settings") loadSettings(); });
 
   // ═════════════ 메모
-  const note = { id: null, pinned: false, timer: null, saving: null, q: "" };
+  const note = { id: null, pinned: false, timer: null, saving: null, q: "", grp: null, speech: "idle" };
   async function loadNotes() {
-    const r = await api(`/api/notes?q=${encodeURIComponent(note.q)}`);
+    const r = await api(`/api/notes?q=${encodeURIComponent(note.q)}${note.grp != null ? `&grp=${encodeURIComponent(note.grp)}` : ""}`);
+    const gs = r.groups || [];
+    if (note.grp != null && !gs.includes(note.grp)) { note.grp = null; return loadNotes(); }
+    $("noteGroups").hidden = !gs.length;
+    $("noteGroups").innerHTML = [`<button type="button" class="chip${note.grp == null ? " on" : ""}" data-g="">전체</button>`].concat(gs.map((g) => `<button type="button" class="chip${note.grp === g ? " on" : ""}" data-g="${esc(g)}">${esc(g)}</button>`)).join("");
+    $("noteGrpList").innerHTML = gs.map((g) => `<option value="${esc(g)}">`).join("");
     const list = $("noteList"); list.innerHTML = "";
     if (!(r.notes || []).length) list.innerHTML = `<p class="muted notes-none">${note.q ? "찾는 메모가 없어요." : "아직 메모가 없어요."}</p>`;
     (r.notes || []).forEach((n) => {
       const el = document.createElement("button"); el.className = "note-item" + (n.id === note.id ? " on" : ""); el.setAttribute("data-testid", "note-item");
       const lines = n.head.split("\n").filter((x) => x.trim());
-      el.innerHTML = `<strong>${n.pinned ? "📌 " : ""}${esc(n.title || lines[0] || "제목 없음")}</strong><span>${esc((n.title ? lines[0] : lines[1]) || "")}</span><em>${fmtDate(n.updated)}</em>`;
+      el.innerHTML = `<strong>${n.pinned ? "📌 " : ""}${n.alarm ? "⏰ " : ""}${esc(n.title || lines[0] || "제목 없음")}</strong><span>${esc((n.title ? lines[0] : lines[1]) || "")}</span><em>${fmtDate(n.updated)}</em>`;
       el.addEventListener("click", () => openNote(n.id));
       list.appendChild(el);
     });
@@ -642,7 +647,8 @@
   async function flushNote() {
     clearTimeout(note.timer); note.timer = null;
     if (note.id == null) return;
-    const body = { id: note.id, title: $("noteTitle").value, body: $("noteBody").value, pinned: note.pinned };
+    const al = $("noteAlarm").value ? new Date($("noteAlarm").value).getTime() / 1000 : 0;
+    const body = { id: note.id, title: $("noteTitle").value, body: $("noteBody").value, pinned: note.pinned, grp: $("noteGrp").value, alarm: al > 0 ? al : 0 };
     note.saving = api("/api/note/save", body);
     const r = await note.saving;
     const d = new Date();
@@ -654,7 +660,9 @@
     const r = await api(`/api/note?id=${id}`);
     if (!r.ok) return toast("메모를 찾을 수 없습니다.");
     note.id = id; note.pinned = !!r.note.pinned;
-    $("noteTitle").value = r.note.title; $("noteBody").value = r.note.body;
+    $("noteTitle").value = r.note.title; $("noteBody").value = r.note.body; $("noteGrp").value = r.note.grp || "";
+    const ad = r.note.alarm ? new Date(r.note.alarm * 1000) : null;
+    $("noteAlarm").value = ad ? new Date(ad.getTime() - ad.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
     $("notePin").textContent = note.pinned ? "고정 풀기" : "고정"; $("noteState").textContent = "";
     $("noteEdit").hidden = false; $("noteEmpty").hidden = true;
     loadNotes();
@@ -662,7 +670,7 @@
   window.Moa.openNote = openNote;
   $("noteNew").addEventListener("click", async () => {
     if (note.timer) await flushNote();
-    const r = await api("/api/note/save", { title: "", body: "", pinned: false });
+    const r = await api("/api/note/save", { title: "", body: "", pinned: false, grp: note.grp || "" });
     await openNote(r.id); $("noteBody").focus();
   });
   $("noteExport").addEventListener("click", async () => {
@@ -670,6 +678,54 @@
     const r = await api("/api/notes/export", {});
     if (!r.ok) return toast(r.error);
     toast(`메모 ${r.count}개를 텍스트 파일로 저장했어요.`); openFile(r.folder, false);
+  });
+  $("noteGroups").addEventListener("click", (e) => { const b = e.target.closest("[data-g]"); if (!b) return; note.grp = b.dataset.g || null; loadNotes(); });
+  $("noteGrp").addEventListener("change", async () => { await flushNote(); loadNotes(); });
+  $("noteAlarm").addEventListener("change", async () => {
+    if ($("noteAlarm").value && new Date($("noteAlarm").value) < new Date()) { $("noteAlarm").value = ""; toast("지난 시각에는 알림을 걸 수 없어요."); }
+    await flushNote(); loadNotes(); if ($("noteAlarm").value) toast("그 시각에 알려 드릴게요. 모아가 켜져 있어야 합니다.");
+  });
+  // AI로 요약·회의록·다듬기: 결과는 새 메모로 만든다(원래 메모는 그대로)
+  $("noteAi").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-ai]"); if (!b || note.id == null) return;
+    if (note.timer) await flushNote();
+    const all = $("noteAi").querySelectorAll("button"), label = b.textContent;
+    all.forEach((x) => (x.disabled = true)); b.textContent = "만드는 중…"; $("noteState").textContent = "AI가 글을 읽고 있어요. 길면 1분쯤 걸립니다.";
+    const r = await api("/api/note/ai", { id: note.id, kind: b.dataset.ai });
+    all.forEach((x) => (x.disabled = false)); b.textContent = label; $("noteState").textContent = "";
+    if (!r.ok) return toast(r.error || "만들지 못했습니다.");
+    await openNote(r.id); toast("새 메모로 만들었어요. 원래 메모는 그대로 있습니다.");
+  });
+  // 녹음 받아쓰기
+  $("speechPick").addEventListener("click", () => $("speechFile").click());
+  $("speechFile").addEventListener("change", async () => {
+    const f = $("speechFile").files[0]; $("speechFile").value = ""; if (!f) return;
+    $("speechBox").hidden = false; $("speechText").textContent = "파일을 넣는 중…"; $("speechBar").style.width = "3%";
+    const r = await postRaw("/api/speech/upload", f, { "X-Name": encodeURIComponent(f.name), "Content-Type": "application/octet-stream" }).catch(() => ({ ok: false, error: "파일을 넣지 못했습니다." }));
+    if (!r.ok) { $("speechBox").hidden = true; return toast(r.error); }
+    note.speech = "work"; window.Moa.refresh();
+  });
+  $("speechRec").addEventListener("click", async () => {
+    const on = !$("speechRec").classList.contains("on");
+    const r = await api("/api/speech/rec", { on });
+    if (!r.ok) toast(r.error || "녹음하지 못했습니다."); else if (!on) { note.speech = "work"; toast("녹음을 저장했어요. 이제 글로 받아씁니다."); }
+    window.Moa.refresh();
+  });
+  hooks.status.push((s) => {
+    const sp = s.speech; if (!sp) return;
+    $("speechRec").classList.toggle("on", !!sp.rec); $("speechRec").textContent = sp.rec ? `■ 녹음 멈추기 ${Math.floor(sp.recSec / 60)}:${String(sp.recSec % 60).padStart(2, "0")}` : "● 지금 녹음";
+    const busy = ["download", "load", "work"].includes(sp.state);
+    $("speechPick").disabled = busy; $("speechRec").disabled = busy && !sp.rec;
+    if (busy) {
+      $("speechBox").hidden = false; note.speech = "work";
+      $("speechText").textContent = sp.state === "download" ? `받아쓰기 준비 중(처음 한 번만, 약 460MB) ${sp.pct}%` : sp.state === "load" ? "받아쓰기를 시작하는 중…" : `글로 받아쓰는 중 ${sp.pct}%`;
+      $("speechBar").style.width = `${Math.max(3, sp.pct)}%`;
+    } else if (note.speech === "work") {
+      note.speech = "idle"; $("speechBox").hidden = true;
+      if (sp.state === "done" && sp.result?.note) { toast("받아쓰기가 끝났어요. 메모로 만들었습니다."); window.Moa.show("notes"); openNote(sp.result.note); }
+      else if (sp.state === "error") toast(sp.error);
+    }
+    (s.alarms || []).forEach((a) => { toast(`⏰ 알림: ${a.title}`); });
   });
   $("noteTitle").addEventListener("input", touchNote);
   $("noteBody").addEventListener("input", touchNote);

@@ -86,6 +86,10 @@ class Store:
         self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_eseq ON chunks(eseq)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_noemb ON chunks(id) WHERE emb IS NULL")
         self.conn.execute("CREATE INDEX IF NOT EXISTS files_status ON files(status)")
+        ncols = {r[1] for r in self.conn.execute("PRAGMA table_info(notes)")}
+        if "grp" not in ncols:        # 메모 그룹·알림(나중에 생긴 칸)
+            self.conn.execute("ALTER TABLE notes ADD COLUMN grp TEXT NOT NULL DEFAULT ''")
+            self.conn.execute("ALTER TABLE notes ADD COLUMN alarm REAL NOT NULL DEFAULT 0")
         self.eseq = self.conn.execute("SELECT coalesce(max(eseq), 0) FROM chunks").fetchone()[0]
         self.removed = 0  # 지운 조각 수(검색 쪽이 벡터 캐시를 언제 새로 짤지 정하는 데 씀)
 
@@ -239,25 +243,43 @@ class Store:
         return [dict(r) for r in self.q(f"SELECT path, name, ext, size, mtime FROM names WHERE {where} ORDER BY mtime DESC LIMIT ?", args + [limit])]
 
     # ---- 메모
-    def notes(self, query: str = "") -> list[dict]:
+    def notes(self, query: str = "", grp: str | None = None) -> list[dict]:
         terms = [flatten(t) for t in query.split() if t.strip()]
         where = " AND ".join("flat LIKE ?" for _ in terms) or "1"
-        rows = self.q(f"SELECT id, title, substr(body, 1, 140) AS head, pinned, updated FROM notes WHERE {where} ORDER BY pinned DESC, updated DESC LIMIT 500",
-                      [f"%{t}%" for t in terms])
+        args = [f"%{t}%" for t in terms]
+        if grp is not None:
+            where += " AND grp = ?"
+            args.append(grp)
+        rows = self.q(f"SELECT id, title, substr(body, 1, 140) AS head, pinned, updated, grp, alarm FROM notes WHERE {where} ORDER BY pinned DESC, updated DESC LIMIT 500", args)
         return [dict(r) for r in rows]
 
+    def note_groups(self) -> list[str]:
+        return [r["grp"] for r in self.q("SELECT grp, count(*) AS n FROM notes WHERE grp != '' GROUP BY grp ORDER BY n DESC, grp LIMIT 100")]
+
     def note(self, note_id: int) -> dict | None:
-        r = self.q("SELECT id, title, body, pinned, created, updated FROM notes WHERE id = ?", (note_id,))
+        r = self.q("SELECT id, title, body, pinned, created, updated, grp, alarm FROM notes WHERE id = ?", (note_id,))
         return dict(r[0]) if r else None
 
-    def save_note(self, note_id: int | None, title: str, body: str, pinned: bool, now: float) -> int:
+    def save_note(self, note_id: int | None, title: str, body: str, pinned: bool, now: float, grp: str | None = None, alarm: float | None = None) -> int:
         flat = flatten(title + body)
         with self.lock:
             if note_id and self.q("SELECT 1 FROM notes WHERE id = ?", (note_id,)):
                 self.x("UPDATE notes SET title=?, body=?, flat=?, pinned=?, updated=? WHERE id=?", (title, body, flat, int(pinned), now, note_id))
-                return note_id
-            return self.x("INSERT INTO notes(title, body, flat, pinned, created, updated) VALUES (?,?,?,?,?,?)",
-                          (title, body, flat, int(pinned), now, now)).lastrowid
+            else:
+                note_id = self.x("INSERT INTO notes(title, body, flat, pinned, created, updated) VALUES (?,?,?,?,?,?)", (title, body, flat, int(pinned), now, now)).lastrowid
+            if grp is not None:
+                self.x("UPDATE notes SET grp = ? WHERE id = ?", (grp, note_id))
+            if alarm is not None:
+                self.x("UPDATE notes SET alarm = ? WHERE id = ?", (alarm, note_id))
+            return note_id
+
+    def due_alarms(self, now: float) -> list[dict]:
+        """울릴 때가 된 알림을 꺼내고 지운다(한 번만 울린다)."""
+        with self.lock:
+            rows = [dict(r) for r in self.q("SELECT id, title, substr(body, 1, 80) AS head, alarm FROM notes WHERE alarm > 0 AND alarm <= ?", (now,))]
+            if rows:
+                self.x("UPDATE notes SET alarm = 0 WHERE alarm > 0 AND alarm <= ?", (now,))
+            return rows
 
     def all_notes(self) -> list[dict]:
         return [dict(r) for r in self.q("SELECT id, title, body, updated FROM notes ORDER BY updated DESC")]

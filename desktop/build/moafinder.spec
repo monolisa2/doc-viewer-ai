@@ -13,16 +13,17 @@ if os.path.isdir(os.path.join(root, "bin")):
     datas.append((os.path.join(root, "bin"), "bin"))
 datas += collect_data_files("imageio_ffmpeg", include_py_files=False) + collect_data_files("soundcard")
 datas += collect_data_files("pypdfium2") + collect_data_files("pypdfium2_raw")
+datas += collect_data_files("faster_whisper")     # 말소리 구간을 찾는 작은 모델
 datas.append((os.path.join(root, "THIRD_PARTY_NOTICES.txt"), "."))
 if WORK:
     datas.append((os.path.join(root, "build", "policy.work.json"), "."))
-binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("onnxruntime")
+binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("onnxruntime") + collect_dynamic_libs("ctranslate2")
 
 a = Analysis(
     [os.path.join(root, "run_moafinder.py")],
     pathex=[root], datas=datas, binaries=binaries,
-    hiddenimports=["olefile", "defusedxml.ElementTree", "pystray._win32", "soundcard", "cffi", "_cffi_backend", "xlrd", "anthropic"] + ([] if WORK else collect_submodules("yt_dlp")) + collect_submodules("py7zr"),
-    excludes=["tkinter", "matplotlib", "pytest"] + (["yt_dlp"] if WORK else []),
+    hiddenimports=["olefile", "defusedxml.ElementTree", "pystray._win32", "soundcard", "cffi", "_cffi_backend", "xlrd", "anthropic", "faster_whisper", "ctranslate2"] + ([] if WORK else collect_submodules("yt_dlp")) + collect_submodules("py7zr"),
+    excludes=["tkinter", "matplotlib", "pytest", "av"] + (["yt_dlp"] if WORK else []),
 )
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="MoaFinder", console=False,
