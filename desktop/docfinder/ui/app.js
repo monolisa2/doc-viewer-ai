@@ -39,12 +39,23 @@
 
   // ───────── 화면 전환
   document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+  const TOOLS = ["capture", "pdf", "convert", "zip", "video", "clean"];
+  let lastView = "find";
   function show(view) {
-    document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+    if (view !== "doc") lastView = view;
+    const navOf = view === "doc" ? "find" : TOOLS.includes(view) ? "tools" : view;
+    document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("on", b.dataset.view === navOf));
     document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
     if (view === "find") $("q").focus();
     hooks.show.forEach((f) => f(view));
   }
+  // 도구 모음: 타일을 누르면 그 도구로, 각 도구 위에는 돌아가는 단추
+  $("toolHub").addEventListener("click", (e) => { const b = e.target.closest("[data-go]"); if (b) show(b.dataset.go); });
+  TOOLS.forEach((v) => {
+    const head = document.querySelector(`#view-${v} .page-head`); if (!head) return;
+    const b = document.createElement("button"); b.className = "link back"; b.type = "button"; b.textContent = "← 도구"; b.addEventListener("click", () => show("tools"));
+    head.parentNode.insertBefore(b, head);
+  });
   $("modes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     state.mode = b.dataset.mode;
@@ -199,33 +210,13 @@
   }
 
   // ───────── 미리보기
-  async function openPreview(f, focusText) {
-    state.sel = f;
-    document.querySelectorAll(".file").forEach((el) => el.classList.toggle("sel", Number(el.dataset.id) === f.id));
-    const r = await api(`/api/preview?id=${f.id}`);
-    if (!r.ok) return toast(r.error || "미리보기를 불러오지 못했습니다.");
-    $("pvKind").className = `badge k-${f.kind}`; $("pvKind").textContent = KIND[f.kind] || f.kind;
-    $("pvName").textContent = f.name; $("pvPath").textContent = f.path;
-    const body = $("pvBody"); body.innerHTML = "";
-    const flat = (s) => s.replace(/\s+/g, "");
-    const needle = focusText ? flat(focusText.replace(/…/g, "")).slice(0, 40) : "";
-    let lastLoc = null, target = null;
-    r.parts.forEach((p) => {
-      if (p.loc && p.loc !== lastLoc) { const l = document.createElement("div"); l.className = "pv-loc"; l.textContent = p.loc; body.appendChild(l); lastLoc = p.loc; }
-      const d = document.createElement("div"); d.className = "pv-part";
-      d.innerHTML = highlight(p.text, state.terms);
-      if (!target && needle && flat(p.text).includes(needle)) { d.classList.add("hit"); target = d; }
-      body.appendChild(d);
-    });
-    $("preview").hidden = false;
-    (target || body.querySelector("mark"))?.scrollIntoView({ block: "center" });
-    if (!target && !body.querySelector("mark")) body.scrollTop = 0;
-  }
+  function openPreview(f, focusText) { return window.Moa.openDoc(f, focusText, state.terms); }
   function closePreview() { $("preview").hidden = true; state.sel = null; document.querySelectorAll(".file.sel").forEach((el) => el.classList.remove("sel")); }
   $("pvClose").addEventListener("click", closePreview);
   $("pvOpen").addEventListener("click", () => state.sel && openFile(state.sel.path, false));
   $("pvReveal").addEventListener("click", () => state.sel && openFile(state.sel.path, true));
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("view-doc").hidden) return show(lastView);
     if (e.key === "Escape" && !$("view-find").hidden) { if (!$("preview").hidden) closePreview(); else { $("q").value = ""; reset(); $("q").focus(); } }
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); show("find"); $("q").select(); }
   });
@@ -303,7 +294,7 @@
     refreshRecent(st.ok); refreshFavs();
     $("pauseBtn").textContent = ix.paused ? "다시 시작" : "잠시 멈춤"; $("pauseBtn").classList.toggle("primary", !!ix.paused);
     if (document.activeElement !== $("excludeText") && !$("excludeText").dataset.touched) $("excludeText").value = s.exclude;
-    document.querySelectorAll(".nav").forEach((b) => { if (s.disabled.includes(b.dataset.view)) b.hidden = true; });
+    document.querySelectorAll(".nav, .hub-tile").forEach((b) => { if (s.disabled.includes(b.dataset.view || b.dataset.go)) b.hidden = true; });
     if (s.ask) { show("find"); $("q").value = s.ask; search(s.ask); }
     hooks.status.forEach((f) => f(s));
     return s;
@@ -319,7 +310,7 @@
       const el = document.createElement("div"); el.className = "recent-item card";
       el.innerHTML = `${badge(f.kind)}<span class="file-name">${esc(f.name)}</span><span class="file-date">★</span>`;
       el.title = f.path;
-      el.addEventListener("click", () => openFile(f.path, false));
+      el.addEventListener("click", () => window.Moa.openDoc(f));
       g.appendChild(el);
     });
     $("favs").hidden = !(r.files || []).length;
@@ -344,7 +335,7 @@
       const el = document.createElement("div"); el.className = "recent-item card";
       el.innerHTML = `${badge(f.kind)}<span class="file-name">${esc(f.name)}</span><span class="file-date">${fmtDate(f.mtime)}</span>`;
       el.title = f.path;
-      el.addEventListener("click", () => openFile(f.path, false));
+      el.addEventListener("click", () => window.Moa.openDoc(f));
       g.appendChild(el);
     });
     $("recent").hidden = !(r.files || []).length;
@@ -392,7 +383,7 @@
 
   // 글자 크기: 화면 전체를 같은 비율로 키운다.
   function scale(pct) { const z = (pct || 110) / 100; document.body.style.zoom = z; document.documentElement.style.setProperty("--zoom", z); }
-  window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh, scale };
+  window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh, scale, highlight, KIND, back: () => show(lastView) };
 
   // 색인·녹화·영역 선택 중에는 자주, 아닐 때는 가끔 상태를 본다.
   (async function loop() {

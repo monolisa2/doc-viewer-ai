@@ -437,3 +437,39 @@ button:disabled { opacity: .45; cursor: default; }
 .seg button.on { background: #fff; color: var(--fg); box-shadow: var(--shadow); }
 .nav { font-size: 15.5px; }
 .cap-meta, .file-date, .summary .s-src, .errors li span, .index-state { font-size: 14px; }
+
+/* ───────── 도구 모음 */
+.hub { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.hub-tile .op-ico svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.link.back { display: inline-block; margin: 0 0 6px; font-size: 14.5px; }
+
+/* ───────── 문서 보기 */
+#view-doc { display: flex; flex-direction: column; height: calc(100vh / var(--zoom, 1)); min-height: 0; background: var(--bg); }
+#view-doc[hidden] { display: none; }
+.doc-bar { display: flex; align-items: center; gap: 10px; padding: 12px 20px 8px; background: #fff; }
+.doc-bar strong { font-size: 17px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.doc-pageno { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; background: var(--bg); padding: 4px 10px; border-radius: 8px; }
+.doc-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; padding: 4px 20px 12px; background: #fff; border-bottom: 1px solid var(--line); min-height: 14px; }
+.doc-group { display: inline-flex; gap: 6px; padding-right: 12px; margin-right: 12px; border-right: 1px solid var(--line); }
+.doc-group:last-of-type { border-right: 0; }
+.doc-state { font-size: 14px; }
+.doc-result { display: flex; align-items: center; gap: 10px; padding: 10px 20px; background: #eefaf2; border-bottom: 1px solid #cfe9d8; font-size: 14.5px; }
+.doc-result[hidden] { display: none; }
+.doc-result strong { color: #17803d; flex: none; }
+.doc-result .jf-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; font-weight: 600; }
+.doc-result .icon { margin-left: auto; }
+.doc-body { flex: 1; min-height: 0; display: flex; }
+.doc-pages { flex: 1; min-width: 0; overflow: auto; padding: 16px 20px 40px; position: relative; }
+.doc-sheet { max-width: 900px; margin: 0 auto 14px; background: #fff; border: 1px solid var(--line); box-shadow: 0 1px 4px rgba(20,25,40,.06); }
+.doc-sheet img { display: block; width: 100%; height: auto; }
+.doc-text { padding: 28px 34px; font-size: 16px; line-height: 1.75; }
+.doc-text .pv-part { white-space: pre-wrap; margin-bottom: 12px; }
+.doc-wait { text-align: center; color: var(--muted); padding: 80px 0; }
+.doc-side { width: 340px; flex: none; overflow: auto; background: #fff; border-left: 1px solid var(--line); padding: 14px 16px 30px; }
+.doc-side h3 { font-size: 14px; color: var(--muted); font-weight: 700; margin: 0 0 8px; }
+.doc-side .pv-part { font-size: 14.5px; line-height: 1.65; white-space: pre-wrap; padding: 8px 10px; border-radius: 8px; margin-bottom: 4px; }
+.doc-side .pv-part.jump { cursor: pointer; }
+.doc-side .pv-part.jump:hover { background: var(--bg); }
+.doc-side .pv-part.hit, .doc-text .pv-part.hit { background: #fff8d6; }
+@media (max-width: 1000px) { .doc-side { display: none; } }
+.doc-side .pv-part.hit, .doc-text .pv-part.hit { border-radius: 0; }

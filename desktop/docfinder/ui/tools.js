@@ -499,6 +499,7 @@
       return { blob: new Blob([hwp ? doc.exportHwp() : doc.exportHwpx()]), name: f.file.name.replace(/\.pdf$/i, "") + (hwp ? ".hwp" : ".hwpx") };
     } finally { try { doc.free(); } catch {} }
   }
+  window.Moa.hwp = { rhwp, hwpToPages, pdfToHwp, postRaw, breathe };
   const boxNote = `<span class="muted">모양은 비슷하게 옮기지만, 글이 글상자로 나뉘어 고치기 불편할 수 있어요. 스캔한 PDF는 그림으로만 옮겨집니다.</span>`;
   jobPanel($("convJob"), [
     { id: "conv.topdf", icon: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6", tip: "한글·워드·엑셀·파워포인트 → PDF", perFile: true, label: "PDF로 바꾸기", run: "PDF로 바꾸기", accept: ["hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ppt", "pptx"], prep: hwpToPages,

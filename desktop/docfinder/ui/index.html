@@ -13,13 +13,8 @@
     <div class="logo"><span class="logo-mark" aria-hidden="true"></span><span>모<b>아</b></span></div>
     <nav>
       <button class="nav on" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</button>
-      <button class="nav" data-view="capture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>화면 캡처</button>
-      <button class="nav" data-view="pdf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>PDF 도구</button>
-      <button class="nav" data-view="convert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg>문서 변환</button>
-      <button class="nav" data-view="zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 4h20v4H2zM10 12h4"/></svg>압축</button>
       <button class="nav" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M8.5 9h7M8.5 13h4"/></svg>메모</button>
-      <button class="nav" data-view="video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>동영상 받기</button>
-      <button class="nav" data-view="clean"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>파일 정리</button>
+      <button class="nav" data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>도구</button>
       <div class="nav-sep"></div>
       <button class="nav" data-view="folders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>내 폴더</button>
       <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>설정</button>
@@ -93,6 +88,35 @@
         <h2>먼저 찾아볼 폴더를 알려 주세요</h2>
         <p>고른 폴더 안의 한글·PDF·워드·엑셀·파워포인트 문서를 읽어 둡니다.<br>문서는 이 PC 밖으로 나가지 않아요.</p>
         <button class="btn primary big" id="onboardAdd">폴더 추가하기</button>
+      </div>
+    </section>
+
+    <!-- 도구 모음 -->
+    <section class="view page" id="view-tools" hidden>
+      <div class="page-head"><div><h1>도구</h1><p class="muted">필요한 일을 골라 주세요. 모든 작업은 이 PC 안에서 합니다.</p></div></div>
+      <div class="hub" id="toolHub">
+        <button class="op-tile hub-tile" data-go="capture" data-testid="hub-capture"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg></span><strong>화면 캡처</strong><span>화면을 찍고 꾸미고, 녹화합니다</span></button>
+        <button class="op-tile hub-tile" data-go="pdf" data-testid="hub-pdf"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span><strong>PDF 도구</strong><span>합치기·나누기·쪽 뽑기·그림으로</span></button>
+        <button class="op-tile hub-tile" data-go="convert" data-testid="hub-convert"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg></span><strong>문서 변환</strong><span>한글·워드·엑셀 ↔ PDF</span></button>
+        <button class="op-tile hub-tile" data-go="zip" data-testid="hub-zip"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 4h20v4H2zM10 12h4"/></svg></span><strong>압축</strong><span>묶기와 풀기</span></button>
+        <button class="op-tile hub-tile" data-go="video" data-testid="hub-video"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg></span><strong>동영상 받기</strong><span>주소로 동영상 저장</span></button>
+        <button class="op-tile hub-tile" data-go="clean" data-testid="hub-clean"><span class="op-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></span><strong>파일 정리</strong><span>큰 파일·똑같은 파일 찾기</span></button>
+      </div>
+    </section>
+
+    <!-- 문서 보기 -->
+    <section class="view" id="view-doc" hidden data-testid="doc">
+      <div class="doc-bar">
+        <button class="btn" id="docBack" data-testid="doc-back">← 돌아가기</button>
+        <span class="badge" id="docKind"></span><strong id="docName"></strong>
+        <span class="ed-gap"></span>
+        <span class="doc-pageno" id="docPageNo" hidden></span>
+      </div>
+      <div class="doc-tools" id="docTools"></div>
+      <div class="doc-result" id="docResult" hidden data-testid="doc-result"></div>
+      <div class="doc-body">
+        <div class="doc-pages" id="docPages" data-testid="doc-pages"></div>
+        <aside class="doc-side" id="docSide" hidden><h3 id="docSideTitle">문서의 글</h3><div id="docParts"></div></aside>
       </div>
     </section>
 
@@ -302,5 +326,6 @@
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="app.js"></script>
 <script src="tools.js"></script>
+<script src="doc.js"></script>
 </body>
 </html>

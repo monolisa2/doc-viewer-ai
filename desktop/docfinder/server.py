@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import io
 import json
 import mimetypes
 import os
@@ -21,12 +22,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .extract import file_type
+from .extract import PDFIUM, file_type
 from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
 from .watch import Watcher
-from . import winapi
+from . import convert, winapi
 from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_inbox_dir, default_out_dir, describe, rename_inside, safe_name, unique_path
 
 UI_DIR = Path(__file__).parent / "ui"
@@ -286,6 +287,67 @@ class App:
             return {"ok": False, "error": "파일을 열지 못했습니다."}
         return {"ok": True}
 
+    # ───────── 문서 보기
+    DOC_OPS = {"conv.topdf", "conv.pdf2docx", "pdf.extract", "pdf.pageimage"}
+
+    def doc_row(self, file_id: int):
+        r = self.store.q("SELECT id, path, name, kind, size, mtime FROM files WHERE id = ?", (file_id,))
+        return r[0] if r else None
+
+    def doc_info(self, file_id: int) -> dict:
+        f = self.doc_row(file_id)
+        if not f:
+            return {"ok": False, "error": "찾을 수 없습니다."}
+        if not os.path.isfile(f["path"]):
+            return {"ok": False, "error": "파일이 옮겨졌거나 지워졌습니다."}
+        ext = Path(f["name"]).suffix.lower().lstrip(".")
+        info = {"ok": True, "file": dict(f), "ext": ext, "view": "text", "office": "." + ext in convert.OFFICE_EXT}
+        if ext == "pdf":
+            try:
+                from .tools import _open_pdf
+                with PDFIUM:
+                    doc = _open_pdf(Path(f["path"]))
+                    try:
+                        w, h = doc[0].get_size() if len(doc) else (595, 842)
+                        info.update(view="pdf", pages=len(doc), ratio=round(h / w, 4) if w else 1.414)
+                    finally:
+                        doc.close()
+            except Exception:
+                info["note"] = "이 PDF는 쪽 모양으로 보여 드리지 못해 글만 보여 드려요(암호가 걸렸거나 손상된 파일일 수 있어요)."
+        elif ext in ("hwp", "hwpx"):
+            info["view"] = "hwp"
+        return info
+
+    def doc_page(self, file_id: int, page: int, width: int = 1100) -> bytes | None:
+        f = self.doc_row(file_id)
+        if not f or not f["name"].lower().endswith(".pdf"):
+            return None
+        try:
+            from .tools import _open_pdf
+            with PDFIUM:
+                doc = _open_pdf(Path(f["path"]))
+                try:
+                    if not 1 <= page <= len(doc):
+                        return None
+                    pg = doc[page - 1]
+                    w = pg.get_size()[0] or 595
+                    img = pg.render(scale=max(0.5, min(3.0, width / w))).to_pil()
+                finally:
+                    doc.close()
+            buf = io.BytesIO()
+            img.convert("RGB").save(buf, "PNG", compress_level=3)
+            return buf.getvalue()
+        except Exception:
+            return None
+
+    def doc_act(self, file_id: int, op: str, opts: dict) -> dict:
+        f = self.doc_row(file_id)
+        if not f or op not in self.DOC_OPS:
+            return {"ok": False, "error": "할 수 없는 작업입니다."}
+        if not os.path.isfile(f["path"]):
+            return {"ok": False, "error": "파일이 옮겨졌거나 지워졌습니다."}
+        return self.jobs.run_paths([(Path(f["path"]), f["name"])], op, opts)
+
     def preview(self, file_id: int) -> dict:
         f = self.store.q("SELECT id, path, name, kind, size, mtime FROM files WHERE id = ?", (file_id,))
         if not f:
@@ -363,7 +425,7 @@ def make_handler(app: App):
         def _authed(self, u=None) -> bool:
             if secrets.compare_digest(self.headers.get("X-Token") or "", app.token):
                 return True
-            if u is not None and self.command == "GET" and u.path.startswith("/api/capture/"):
+            if u is not None and self.command == "GET" and (u.path.startswith("/api/capture/") or u.path == "/api/doc/page"):
                 return secrets.compare_digest((parse_qs(u.query).get("k") or [""])[0], app.token)
             return False
 
@@ -438,6 +500,22 @@ def make_handler(app: App):
                     return self._json({"files": [dict(r) for r in rows]})
                 if u.path == "/api/errors":
                     return self._json({"errors": app.store.errors()})
+                if u.path.startswith("/api/doc/"):
+                    try:
+                        fid = int((q.get("id") or ["0"])[0])
+                        pno = int((q.get("p") or ["1"])[0])
+                    except ValueError:
+                        return self._json({"ok": False}, 400)
+                    if u.path == "/api/doc/info":
+                        return self._json(app.doc_info(fid))
+                    if u.path == "/api/doc/page":
+                        png = app.doc_page(fid, pno)
+                        return self._send(200, png, "image/png") if png else self._json({"error": "not found"}, 404)
+                    if u.path == "/api/doc/raw":
+                        f = app.doc_row(fid)
+                        if not f or not os.path.isfile(f["path"]) or os.path.getsize(f["path"]) > 100 * 1024 * 1024:
+                            return self._json({"error": "not found"}, 404)
+                        return self._file(Path(f["path"]), "application/octet-stream")
                 if u.path == "/api/preview":
                     try:
                         return self._json(app.preview(int((q.get("id") or ["0"])[0])))
@@ -553,6 +631,9 @@ def make_handler(app: App):
                 return self._json(app.capture.record_start(_num(b.get("seconds")) or 10, kind="mp4" if b.get("kind") == "mp4" else "gif", sound=bool(b.get("sound"))))
             if u.path == "/api/record/stop":
                 return self._json(app.capture.record_stop())
+            if u.path == "/api/doc/act":
+                opts = b.get("opts") if isinstance(b.get("opts"), dict) else {}
+                return self._json(app.doc_act(int(_num(b.get("id"))), str(b.get("op") or ""), opts))
             if u.path == "/api/job/new":
                 return self._json({"ok": True, "job": app.jobs.new()})
             if u.path == "/api/job/run":

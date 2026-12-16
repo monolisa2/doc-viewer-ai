@@ -1161,6 +1161,12 @@ class Jobs:
                 info["warn"] = str(e)
         return info
 
+    def run_paths(self, items: list[tuple[Path, str]], op: str, opts: dict) -> dict:
+        """이미 이 PC에 있는 파일(색인된 문서)에 바로 작업한다. 원본은 읽기만 한다."""
+        job = self.new()
+        self.jobs[job].extend({"path": Path(p), "name": n, "rel": n} for p, n in items)
+        return self.run(job, op, opts)
+
     def run(self, job: str, op: str, opts: dict) -> dict:
         files = self.jobs.get(job)
         if files is None:
@@ -1256,7 +1262,7 @@ class Jobs:
                     pdf_compress(f["path"], out, int(o.get("quality") or 60))
                 outs.append(out)
             return outs, pdf_dir
-        if op in ("pdf.extract", "pdf.split", "pdf.rotate", "pdf.images", "pdf.text", "pdf.delete"):
+        if op in ("pdf.extract", "pdf.split", "pdf.rotate", "pdf.images", "pdf.pageimage", "pdf.text", "pdf.delete"):
             need_pdf(files)
             outs: list[Path] = []
             for f in files:
@@ -1280,6 +1286,17 @@ class Jobs:
                     pages = parse_pages(str(o["pages"]), total) if o.get("pages") else None
                     out = unique_path(pdf_dir, nm(f"{st} (돌림)", ".pdf", one))
                     pdf_rotate(f["path"], pages, int(o.get("degrees") or 90), out)
+                    outs.append(out)
+                elif op == "pdf.pageimage":           # 한 쪽만 그림으로
+                    n = parse_pages(str(o.get("pages") or "1"), total)[0] + 1
+                    out = unique_path(pdf_dir, nm(f"{st} {n}쪽", ".png", one))
+                    with PDFIUM:
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        doc = _open_pdf(f["path"])
+                        try:
+                            doc[n - 1].render(scale=2).to_pil().save(out, "PNG")
+                        finally:
+                            doc.close()
                     outs.append(out)
                 elif op == "pdf.images":
                     outs += pdf_to_images(f["path"], unique_path(pdf_dir, nm(f"{st} 그림", "", one)), nm(st, "", one), str(o.get("format") or "png"), int(o.get("dpi") or 150))
