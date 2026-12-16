@@ -1,0 +1,2 @@
+{"name":"모아 모바일","short_name":"모아","start_url":"./","scope":"./","display":"standalone","background_color":"#f5f6fa","theme_color":"#3b5bfd","lang":"ko",
+ "icons":[{"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]}
