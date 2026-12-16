@@ -80,6 +80,32 @@ def stamp() -> str:
     return time.strftime("%Y-%m-%d %H%M%S")
 
 
+def rename_inside(root: Path, path: str, new_name: str) -> Path:
+    """root 아래에 있는 파일·폴더의 이름을 바꾼다. 확장자는 그대로 두고, 같은 이름이 있으면 덮어쓰지 않는다."""
+    try:
+        p = Path(path).resolve()
+        ok = p.exists() and Path(root).resolve() in p.parents
+    except OSError:
+        ok = False
+    if not ok:
+        raise ToolError("이름을 바꿀 수 없는 파일입니다.")
+    new = safe_name(str(new_name).strip(), "")
+    if not new:
+        raise ToolError("이름을 적어 주세요.")
+    if p.is_file() and p.suffix and not new.lower().endswith(p.suffix.lower()):
+        new += p.suffix
+    target = p.with_name(new)
+    if target == p:
+        return p
+    if target.exists() and not (target.name.lower() == p.name.lower()):
+        raise ToolError("같은 이름의 파일이 이미 있어요.")
+    try:
+        p.rename(target)
+    except OSError:
+        raise ToolError("이름을 바꾸지 못했습니다. 파일이 다른 프로그램에서 열려 있는지 확인해 주세요.") from None
+    return target
+
+
 def describe(p: Path) -> dict:
     s = p.stat()
     return {"path": str(p), "name": p.name, "size": s.st_size, "mtime": s.st_mtime, "dir": p.is_dir()}
@@ -1147,6 +1173,15 @@ class Jobs:
         first = files[0]
         stem = Path(first["name"]).stem
         pdf_dir, zip_dir = self._out() / "PDF", self._out() / "압축"
+        custom = str(o.get("name") or "").strip()
+
+        def nm(default: str, ext: str = "", single: bool = True) -> str:
+            """결과 이름. 사용자가 이름을 적었고 결과가 하나일 때는 그 이름을 쓴다."""
+            if not custom or not single:
+                return default + ext
+            c = custom[:-len(ext)] if ext and custom.lower().endswith(ext) else custom
+            return safe_name(c) + ext
+        one = len(files) == 1
 
         def need_pdf(fs):
             for f in fs:
@@ -1155,7 +1190,7 @@ class Jobs:
 
         if op == "pdf.merge":
             need_pdf(files)
-            out = unique_path(pdf_dir, f"{stem} 외 {len(files) - 1}개 합침.pdf")
+            out = unique_path(pdf_dir, nm(f"{stem} 외 {len(files) - 1}개 합침", ".pdf"))
             pdf_merge([f["path"] for f in files], out)
             return [out], pdf_dir
         if op in ("pdf.lock", "pdf.unlock", "pdf.compress"):
@@ -1165,13 +1200,13 @@ class Jobs:
             for f in files:
                 st = Path(f["name"]).stem
                 if op == "pdf.lock":
-                    out = unique_path(pdf_dir, f"{st} (암호).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (암호)", ".pdf", one))
                     pdf_lock(f["path"], pw, out)
                 elif op == "pdf.unlock":
-                    out = unique_path(pdf_dir, f"{st} (암호 없음).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (암호 없음)", ".pdf", one))
                     pdf_unlock(f["path"], pw, out)
                 else:
-                    out = unique_path(pdf_dir, f"{st} (줄임).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (줄임)", ".pdf", one))
                     pdf_compress(f["path"], out, int(o.get("quality") or 60))
                 outs.append(out)
             return outs, pdf_dir
@@ -1186,37 +1221,37 @@ class Jobs:
                     doc.close()
                 if op == "pdf.extract":
                     pages = parse_pages(str(o.get("pages") or ""), total)
-                    out = unique_path(pdf_dir, f"{st} (뽑은 쪽).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (뽑은 쪽)", ".pdf", one))
                     pdf_extract(f["path"], pages, out)
                     outs.append(out)
                 elif op == "pdf.delete":
-                    out = unique_path(pdf_dir, f"{st} (쪽 지움).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (쪽 지움)", ".pdf", one))
                     pdf_delete(f["path"], parse_pages(str(o.get("pages") or ""), total), out)
                     outs.append(out)
                 elif op == "pdf.split":
-                    outs += pdf_split(f["path"], int(o.get("every") or 1), unique_path(pdf_dir, f"{st} 나눔"), st)
+                    outs += pdf_split(f["path"], int(o.get("every") or 1), unique_path(pdf_dir, nm(f"{st} 나눔", "", one)), nm(st, "", one))
                 elif op == "pdf.rotate":
                     pages = parse_pages(str(o["pages"]), total) if o.get("pages") else None
-                    out = unique_path(pdf_dir, f"{st} (돌림).pdf")
+                    out = unique_path(pdf_dir, nm(f"{st} (돌림)", ".pdf", one))
                     pdf_rotate(f["path"], pages, int(o.get("degrees") or 90), out)
                     outs.append(out)
                 elif op == "pdf.images":
-                    outs += pdf_to_images(f["path"], unique_path(pdf_dir, f"{st} 그림"), st, str(o.get("format") or "png"), int(o.get("dpi") or 150))
+                    outs += pdf_to_images(f["path"], unique_path(pdf_dir, nm(f"{st} 그림", "", one)), nm(st, "", one), str(o.get("format") or "png"), int(o.get("dpi") or 150))
                 else:
-                    out = unique_path(pdf_dir, f"{st}.txt")
+                    out = unique_path(pdf_dir, nm(st, ".txt", one))
                     pdf_text(f["path"], out)
                     outs.append(out)
             folder = outs[0].parent if outs and op in ("pdf.split", "pdf.images") and len(files) == 1 else pdf_dir
             return outs, folder
         if op == "pdf.fromimages":
-            out = unique_path(pdf_dir, f"{stem}.pdf" if len(files) == 1 else f"{stem} 외 {len(files) - 1}장.pdf")
+            out = unique_path(pdf_dir, nm(stem if one else f"{stem} 외 {len(files) - 1}장", ".pdf"))
             images_to_pdf([f["path"] for f in files], out)
             return [out], pdf_dir
         if op == "zip.make":
             top = {re.split(r"[\\/]", f["rel"])[0] for f in files}
             base = top.pop() if len(top) == 1 and any(re.search(r"[\\/]", f["rel"]) for f in files) else (stem if len(files) == 1 else f"{stem} 외 {len(files) - 1}개")
             seven = o.get("format") == "7z"
-            out = unique_path(zip_dir, f"{safe_name(str(o.get('name') or '') or base)}.{'7z' if seven else 'zip'}")
+            out = unique_path(zip_dir, nm(safe_name(base), ".7z" if seven else ".zip"))
             pairs = [(f["path"], f["rel"]) for f in files]
             if seven:
                 sevenzip_make(pairs, out, str(o.get("password") or "") or None)
@@ -1231,7 +1266,7 @@ class Jobs:
                 low = f["name"].lower()
                 if not low.endswith(ARCHIVE_EXT):
                     raise ToolError(f"ZIP·7z·RAR·TAR 파일만 풀 수 있습니다: {f['name']}")
-                dest = unique_path(zip_dir, archive_stem(f["name"]))
+                dest = unique_path(zip_dir, nm(archive_stem(f["name"]), "", one))
                 pw = str(o.get("password") or "") or None
                 try:
                     if low.endswith(".zip"):
