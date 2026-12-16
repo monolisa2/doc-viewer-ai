@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { auth, signOut } from "@/auth";
+import NavLinks from "@/components/NavLinks";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,24 +16,19 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     <html lang="ko">
       <body>
         <header className="header">
-          <Link href="/" className="brand">문서AI</Link>
+          <Link href="/" className="brand">문서<b>AI</b></Link>
           <nav>
-            {session?.user && (
-              <>
-                <Link href="/docs">내 문서</Link>
-                <Link href="/chat">질문</Link>
-                <Link href="/settings">설정</Link>
-              </>
-            )}
+            {session?.user && <NavLinks />}
           </nav>
           {session?.user && (
             <form
+              className="who"
               action={async () => {
                 "use server";
                 await signOut({ redirectTo: "/" });
               }}
             >
-              <span className="muted" style={{ marginRight: 8 }}>{session.user.email}</span>
+              <span className="muted email">{session.user.email}</span>
               <button type="submit">로그아웃</button>
             </form>
           )}
