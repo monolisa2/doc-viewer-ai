@@ -101,12 +101,12 @@ def main():
             rng = np.random.default_rng(1)
             t = time.time()
             while True:
-                rows = store.pending_embs(5000)
-                if not rows:
+                ids = store.pending_ids(5000)
+                if not ids:
                     break
-                v = rng.standard_normal((len(rows), 384)).astype(np.float32)
+                v = rng.standard_normal((len(ids), 384)).astype(np.float32)
                 v /= np.linalg.norm(v, axis=1, keepdims=True)
-                store.set_embs([(r["id"], x.astype(np.float16).tobytes()) for r, x in zip(rows, v)])
+                store.set_embs([(i, x.astype(np.float16).tobytes()) for i, x in zip(ids, v)])
             print(f"(아무 벡터 붙이기 {time.time() - t:.1f}초)")
         t = time.time()
         ix.run()

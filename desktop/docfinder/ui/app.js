@@ -264,14 +264,18 @@
     state.inbox = s.inbox; $("inboxPath").textContent = s.inbox + (s.inboxOn ? "" : " (지금은 찾을 폴더에서 빠져 있어요. 파일을 넣으면 다시 등록됩니다)");
     // 왼쪽 아래 상태
     $("indexState").innerHTML = ix.running
-      ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : ix.phase === "embed" ? `뜻 분석 중 <b>${ix.done.toLocaleString()}/${ix.total.toLocaleString()}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div><span class="mini-note">낱말로는 벌써 찾을 수 있어요</span>` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
+      ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : ix.phase === "ocr" ? `스캔 문서 읽는 중 <b>${ix.done}/${ix.total}</b>` : ix.phase === "embed" ? `뜻 분석 중 <b>${ix.done.toLocaleString()}/${ix.total.toLocaleString()}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div><span class="mini-note">낱말로는 벌써 찾을 수 있어요</span>` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
       : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>${ix.paused ? `<span class="mini-note">읽기를 멈춰 둔 상태예요</span>` : ""}`;
     // 내 폴더 화면
-    $("stats").innerHTML = [[st.ok, "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
+    $("stats").innerHTML = [[st.ok, st.found > st.ok + st.errors ? `읽어 둔 문서 (찾은 ${st.found.toLocaleString()}개 중)` : "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
       .map(([n, label]) => `<div class="stat card"><b>${Number(n).toLocaleString()}</b><span>${label}</span></div>`).join("");
     $("progressCard").hidden = !ix.running;
     if (ix.running) {
-      $("progressText").textContent = ix.phase === "scan" ? "폴더를 살펴보는 중…" : ix.phase === "embed" ? `뜻 분석 중 ${ix.done.toLocaleString()}/${ix.total.toLocaleString()} · 낱말로는 벌써 찾을 수 있어요` : `문서 읽는 중 ${ix.done}/${ix.total}`;
+      const left = (() => { const sec = (Date.now() / 1000 - ix.started), d = ix.done; if (!ix.started || d < 20 || sec < 8) return ""; const m = Math.ceil((ix.total - d) / (d / sec) / 60); return m > 90 ? ` · 약 ${Math.round(m / 60)}시간 남음` : ` · 약 ${m}분 남음`; })();
+      $("progressText").textContent = ix.phase === "scan" ? "폴더를 살펴보는 중…"
+        : ix.phase === "embed" ? `뜻 분석 중 ${ix.done.toLocaleString()}/${ix.total.toLocaleString()}${left} · 낱말로는 벌써 찾을 수 있어요`
+        : ix.phase === "ocr" ? `스캔한 문서의 글자 읽는 중 ${ix.done.toLocaleString()}/${ix.total.toLocaleString()}${left}`
+        : `문서 읽는 중 ${ix.done.toLocaleString()}/${ix.total.toLocaleString()}${left}`;
       $("progressFile").textContent = ix.current || "";
       $("progressBar").style.width = `${ix.total ? (ix.done / ix.total) * 100 : 5}%`;
     }
@@ -283,6 +287,9 @@
       el.querySelector("button").addEventListener("click", async () => { await api("/api/folders/remove", { path: p }); toast("폴더를 뺐어요. 그 폴더의 색인도 지웠습니다."); refresh(); });
       fl.appendChild(el);
     });
+    $("indexError").hidden = !ix.error; $("indexError").textContent = ix.error || "";
+    $("cloudNote").hidden = !ix.cloud;
+    if (ix.cloud) $("cloudNote").textContent = `클라우드(OneDrive 등)에만 있고 이 PC에 내려받지 않은 파일 ${ix.cloud.toLocaleString()}개는 건너뛰었어요. 탐색기에서 폴더를 오른쪽 클릭 → "이 장치에 항상 유지"를 하면 다음에 읽습니다.`;
     $("errorsBox").hidden = !st.errors;
     if (st.errors && errorsLoadedFor !== st.errors) {
       errorsLoadedFor = st.errors;

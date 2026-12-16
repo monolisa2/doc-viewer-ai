@@ -74,7 +74,6 @@ class App:
         if "ocrScans" in b:
             self.store.set("ocr_scans", "1" if b["ocrScans"] else "0")
             if b["ocrScans"]:
-                self.store.set("ocr_pass", "0")   # 다음에 훑을 때 스캔 문서를 다시 읽는다
                 self.auto.kick()
         if "ocrImages" in b:
             self.store.set("ocr_images", "1" if b["ocrImages"] else "0")

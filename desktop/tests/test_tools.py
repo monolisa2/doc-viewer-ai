@@ -382,3 +382,79 @@ def test_text_in_images_with_fake_reader(tmp_path, monkeypatch):
     a.indexer.run()
     assert store.stats()["files"] == 0
     store.close()
+
+
+def test_cloud_only_files_are_skipped(tmp_path, monkeypatch):
+    """내려받지 않은 클라우드 파일은 읽지 않는다(읽으면 전부 내려받게 되어 아주 느리다)."""
+    import os
+    from docfinder import indexer
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "여기 있음.txt").write_text("회의록 본문입니다. 다음 회의는 금요일.", encoding="utf-8")
+    (docs / "구름에만.txt").write_text("이 파일은 내려받지 않았습니다.", encoding="utf-8")
+    real = os.stat
+
+    class Fake:
+        def __init__(self, s): self._s = s
+        st_file_attributes = 0x400000
+        def __getattr__(self, k): return getattr(self._s, k)
+
+    def stat(p, *a, **k):
+        s = real(p, *a, **k)
+        return Fake(s) if str(p).endswith("구름에만.txt") else s
+    monkeypatch.setattr(indexer.Path, "stat", lambda self, **k: stat(str(self)))
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    assert a.indexer.status["cloud"] == 1
+    assert store.stats()["ok"] == 1
+    store.close()
+
+
+def test_long_file_is_capped(tmp_path, monkeypatch):
+    from docfinder import indexer, store as store_mod
+    monkeypatch.setattr(indexer, "MAX_CHUNKS", 5)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "긴 기록.txt").write_text("\n\n".join(f"{i}번째 줄입니다. " * 40 for i in range(200)), encoding="utf-8")
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    assert store.stats()["chunks"] == 5
+    monkeypatch.setattr(store_mod, "EMBED_PER_FILE", 2)
+    assert store.count_pending() == 2 and len(store.pending_ids(100)) == 2
+    store.close()
+
+
+def test_broken_text_does_not_stop_indexing(tmp_path, monkeypatch):
+    """깨진 글자가 든 파일이나 읽다 터지는 파일이 있어도 나머지를 끝까지 읽는다."""
+    from docfinder import indexer
+    from docfinder.extract import Part
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for i in range(6):
+        (docs / f"문서{i}.txt").write_text(f"{i}번 회의록 본문입니다.", encoding="utf-8")
+    real = indexer.read
+
+    def read(p):
+        if p.name == "문서2.txt":
+            return [Part("깨진 \ud800 글자와 \x00 가 섞인 회의록", None)]
+        return real(p)
+    monkeypatch.setattr(indexer, "read", read)
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    st = store.stats()
+    assert st["ok"] == 6 and st["found"] == 6 and a.indexer.status["error"] is None
+    real_save = store.save_file
+    monkeypatch.setattr(store, "save_file", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("디스크")))
+    (docs / "새 문서.txt").write_text("새로 넣은 문서", encoding="utf-8")
+    assert a.indexer.run() is True          # 죽지 않고 끝난다
+    monkeypatch.setattr(store, "save_file", real_save)
+    a.indexer.run()
+    assert store.stats()["ok"] == 7
+    assert (tmp_path / "d" / "log.txt").is_file()
+    store.close()
