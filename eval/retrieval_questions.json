@@ -1,0 +1,25 @@
+{
+  "note": "검색 순위 평가용 바꿔 말한 질문. 문서의 낱말을 일부러 피해서(키워드 겹침이 적게) 썼다. LLM 없이 eval/retrieval_eval.mjs 가 쓴다.",
+  "questions": [
+    { "id": "h01", "question": "1년에 보너스는 몇 번 나오나요?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 9 }] },
+    { "id": "h02", "question": "회사 컴퓨터를 집에 가져가려면 누구 허락이 필요해?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 16 }] },
+    { "id": "h03", "question": "아파서 쉴 수 있는 날은 1년에 최대 며칠이야?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 7 }] },
+    { "id": "h04", "question": "회사를 그만두면 받는 돈은 어떻게 계산돼?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 19 }] },
+    { "id": "h05", "question": "잘못을 저지르면 받을 수 있는 처벌에는 어떤 것들이 있어?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 17 }] },
+    { "id": "h06", "question": "아내도 회사 돈으로 건강 검사를 받을 수 있나요?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 13 }] },
+    { "id": "h07", "question": "출근 시간을 내가 정해도 돼? 꼭 자리에 있어야 하는 시간은?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 4 }] },
+    { "id": "h08", "question": "부산 같은 대도시에 출장 가서 자면 호텔비는 얼마까지 돼?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 11 }] },
+    { "id": "h09", "question": "내가 결혼하면 며칠 쉴 수 있어?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 6 }] },
+    { "id": "h10", "question": "지방에 일하러 가면 하루에 받는 수당은?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 10 }] },
+    { "id": "h11", "question": "이 회사 규정은 처음에 언제 만들어졌어?", "sources": [{ "document": "취업규칙_한빛데이터_가상.pdf", "page": 20 }] },
+    { "id": "h12", "question": "외주 업체가 납기를 넘기면 물어야 하는 돈은?", "sources": [{ "document": "용역계약서_가상.docx", "page": 1 }] },
+    { "id": "h13", "question": "처음 받는 착수금은 계약하고 며칠 안에 들어와?", "sources": [{ "document": "용역계약서_가상.docx", "page": 1 }] },
+    { "id": "h14", "question": "영업 부서에 배정된 운영 예산은 얼마야?", "sources": [{ "document": "2026_예산_가상.xlsx", "page": 1 }] },
+    { "id": "h15", "question": "새 플랫폼이 나오는 분기에는 매출을 얼마로 잡았어?", "sources": [{ "document": "2026_예산_가상.xlsx", "page": 2 }] },
+    { "id": "h16", "question": "새로 내놓는 구독 서비스 이름이 뭐야?", "sources": [{ "document": "사업계획서_가상.hwpx", "page": 1 }] },
+    { "id": "h17", "question": "신사업에서 걱정하는 점은 뭐야?", "sources": [{ "document": "사업계획서_가상.hwpx", "page": 2 }] },
+    { "id": "h18", "question": "광고·홍보에 쓰기로 한 돈은 얼마야?", "sources": [{ "document": "사업계획서_가상.hwpx", "page": 2 }] },
+    { "id": "h19", "question": "다음 임원 회의는 언제 열려?", "sources": [{ "document": "회의록_가상.hwp", "page": 1 }] },
+    { "id": "h20", "question": "사람 뽑는 공지는 어느 부서가 언제까지 올려?", "sources": [{ "document": "회의록_가상.hwp", "page": 1 }] }
+  ]
+}

@@ -133,7 +133,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `web` | Next.js 16(App Router) 화면 + API, Auth.js 로그인 | 내부 + 외부(Google, Claude 또는 Gemini) |
 | `worker` | 문서 처리 큐(추출 → 청킹 → 임베딩 → 요약) | 내부 + 외부(Claude 또는 Gemini) |
 | `converter` | 업로드 파일을 여는 모든 작업(LibreOffice 변환, rhwp, PDF·XLSX·HWPX·HWP 텍스트 추출) | **네트워크 없음**, 읽기 전용 루트, 작업당 120초·1.5GB 제한 |
-| `embed` | 로컬 다국어 임베딩(fastembed, 키 불필요) | 내부 전용 |
+| `embed` | 로컬 다국어 임베딩(fastembed, 키 불필요) + 검색 재정렬(cross-encoder) | 내부 전용 |
 | `db` | Postgres 16 + pgvector + pg_trgm | 내부 전용 |
 
 ## 환경 변수
@@ -155,6 +155,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `POSTGRES_USER/PASSWORD/DB` | | DB 계정. Compose가 `DATABASE_URL`을 만들어 줍니다 |
 | `EMBEDDING_PROVIDER` | | `local`(기본, 키 없음) 또는 `openai_compatible` |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | | 기본 `paraphrase-multilingual-MiniLM-L12-v2`, 384 |
+| `RERANK_PROVIDER`, `RERANK_CANDIDATES`, `RERANK_MODEL` | | 검색 재정렬 `local`(기본)/`off`, 재정렬할 후보 20개, 모델 `onnx-community/bge-reranker-v2-m3-ONNX`(int8) |
 | `EMBEDDING_URL`, `EMBEDDING_API_KEY` | 외부 API일 때 | `POST {URL}/embeddings` 형식의 제공사 |
 | `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT`, `DAILY_GUEST_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 / 20 |
 | `USAGE_TIMEZONE` | | 하루 한도의 날짜 기준, 기본 `Asia/Seoul` |
@@ -167,6 +168,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | 스크립트 | 확인하는 것 |
 |---|---|
 | `node eval/run_eval.mjs` | 정답 20문항 + 문서 밖 5문항의 정답·출처 쪽 일치(SPEC 완료 기준) |
+| `node eval/retrieval_eval.mjs` | LLM 없이 검색 순위만: 재정렬 켬/끔의 정답 위치 상위 1·3·5·8 포함률과 MRR(기본 문항 + 바꿔 말한 20문항). 무료 한도를 쓰지 않음 |
 | `node eval/isolation_test.mjs` | 다른 사용자의 문서·대화 조회·다운로드·삭제·재시도·질문이 모두 404, 다른 출처(CSRF) 요청 403, 탈퇴가 다른 사용자에 영향 없음 |
 | `node eval/convert_test.mjs` | 비회원으로 변환 13가지 조합을 실제로 돌려 결과가 진짜 그 형식인지·본문 글자가 남는지, 지원 안 하는 조합 400, 가짜 파일 415, 다른 비회원·회원 변환 404 |
 | `node eval/conversation_test.mjs` | 대화 이름 바꾸기·삭제, 마지막 답 다시 만들기(앞 메시지는 그대로) |
@@ -362,6 +364,29 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 같은 기능을 `DELETE /api/account`(본문 `{"confirm":"탈퇴"}`)로도 호출할 수 있습니다.
 세션은 JWT라 탈퇴 전에 받은 토큰이 남아 있을 수 있으므로, 모든 API가 매 요청마다 계정이 DB에 있는지 확인해 없으면 401을 돌려줍니다.
 처리 중이던 문서가 있으면 워커가 문서·계정이 사라진 것을 보고 자기가 만든 변환본까지 지웁니다.
+
+## 검색 재정렬(리랭킹)
+
+하이브리드 검색(벡터 + 키워드, RRF)이 고른 후보 20개를 **cross-encoder**로 질문과 한 쌍씩 다시 채점해 상위 8개를 LLM에 넘깁니다.
+모델은 `BAAI/bge-reranker-v2-m3`(다국어, Apache-2.0)의 int8 ONNX 변환본이고, `embed` 컨테이너가 로컬에서 돌립니다(키·외부 호출 없음, 이미지 약 570MB 증가).
+재정렬이 실패하거나 시간(20초)을 넘기면 하이브리드 순서 그대로 씁니다.
+
+`node eval/retrieval_eval.mjs`(LLM 호출 없음) 결과, 샘플 6개 문서:
+
+| 문항 | 재정렬 | @1 | @3 | @5 | @8 | MRR | 검색 시간(4코어, 스레드 2) |
+|---|---|---|---|---|---|---|---|
+| 기본 20문항 | 끔 | 17/20 | 20/20 | 20/20 | 20/20 | 1.000 | 16ms |
+| 기본 20문항 | 켬 | 17/20 | 20/20 | 20/20 | 20/20 | 1.000 | 약 3.1초 |
+| 바꿔 말한 20문항 | 끔 | 12/20 | 15/20 | 16/20 | 19/20 | 0.691 | 13ms |
+| 바꿔 말한 20문항 | 켬 | **20/20** | **20/20** | **20/20** | **20/20** | **1.000** | 약 3.1초 |
+| 바꿔 말한 20문항 | 켬, 후보 12개 | 19/20 | 20/20 | 20/20 | 20/20 | 0.975 | 약 1.6초 |
+
+- 기본 20문항은 질문 낱말이 문서와 거의 같아 이미 상한이라 차이가 작습니다(여러 문서 문항 q18·q20의 정답 순위만 3위→2위).
+  "보너스"(문서: 상여금), "회사 컴퓨터를 집에"(노트북 사외 반출)처럼 **문서와 다른 말로 물을 때** 차이가 큽니다(`eval/retrieval_questions.json`).
+- 실제 LLM 평가(Gemini `gemini-3.5-flash-lite`, 재정렬 켬): 정답+출처 **20/20**, 문서 밖 **5/5**로 그대로입니다.
+- 비용은 지연 시간입니다. 질문마다 약 3초가 늘어납니다. 서버 CPU가 넉넉하면 `RERANK_THREADS`를, 빠른 응답이 중요하면 `RERANK_CANDIDATES=12`를 쓰고,
+  끄려면 `RERANK_PROVIDER=off`입니다.
+- 바꿔 말한 문항은 이 저장소에서 직접 만든 것이라 실제 사용자 질문보다 쉽거나 어려울 수 있습니다. 실제 질문 기록으로 다시 재는 것이 좋습니다.
 
 ## 자체 코드 리뷰에서 고친 것
 
