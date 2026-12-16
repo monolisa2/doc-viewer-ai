@@ -26,6 +26,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=모아
+CloseApplications=force
+RestartApplications=no
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -47,3 +49,17 @@ Name: "{userdesktop}\모아"; Filename: "{app}\MoaFinder.exe"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\MoaFinder.exe"; Description: "모아 실행"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /T /IM MoaFinder.exe"; Flags: runhidden; RunOnceId: "StopMoa"
+
+[Code]
+// 모아가 켜져 있으면(트레이에 숨어 있어도) 파일을 바꿀 수 없어 설치가 실패한다. 설치 전에 끝낸다.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /T /IM MoaFinder.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(1200);
+  Result := '';
+end;
