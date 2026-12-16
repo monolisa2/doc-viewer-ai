@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import ChatPanel from "@/components/ChatPanel";
+import RelatedDocs from "@/components/RelatedDocs";
 import type { DocRow } from "@/lib/documents";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
@@ -79,6 +80,7 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
             </div>
           )}
         </div>
+        {doc.status === "ready" && doc.searchable !== false && <RelatedDocs documentId={doc.id} />}
         {doc.status === "ready" && doc.searchable !== false && (
           <div className="card">
             <h3 style={{ fontSize: 15, marginTop: 0 }}>이 문서에 질문하기</h3>
