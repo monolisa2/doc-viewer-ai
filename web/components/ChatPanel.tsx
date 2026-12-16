@@ -142,9 +142,17 @@ export default function ChatPanel({
                     c.deleted ? (
                       <span key={c.n} className="chip muted">{citationLabel(c)}</span>
                     ) : (
-                      <Link key={c.n} className="chip" href={citationHref(c)} title={c.snippet} data-testid="citation-chip">
-                        {citationLabel(c)}
-                      </Link>
+                      <span key={c.n} className="cite">
+                        <Link className="chip" href={citationHref(c)} data-testid="citation-chip">
+                          {citationLabel(c)}
+                        </Link>
+                        {c.snippet && (
+                          <span className="cite-pop" role="tooltip" data-testid="citation-preview">
+                            <span className="cite-where">{c.filename}{c.page ? ` · ${c.page}쪽` : c.locator ? ` · ${c.locator}` : ""}</span>
+                            {c.snippet.length > 280 ? c.snippet.slice(0, 280) + "…" : c.snippet}
+                          </span>
+                        )}
+                      </span>
                     ),
                   )}
                 </div>

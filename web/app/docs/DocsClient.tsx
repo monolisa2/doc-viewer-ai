@@ -198,7 +198,11 @@ export default function DocsClient() {
         </div>
       )}
 
-      {docs === null ? <p className="muted">불러오는 중…</p> : docs.length === 0 ? (uploads.length ? null :
+      {docs === null ? (
+        <div className="grid" aria-busy="true" aria-label="불러오는 중">
+          {[0, 1, 2].map((i) => <div key={i} className="skeleton skel-card" />)}
+        </div>
+      ) : docs.length === 0 ? (uploads.length ? null :
         <div className="empty" data-testid="empty-state">
           <h2>아직 올린 문서가 없습니다</h2>
           <ol>
