@@ -15,6 +15,7 @@
       <button class="nav on" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</button>
       <button class="nav" data-view="capture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>화면 캡처</button>
       <button class="nav" data-view="pdf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>PDF 도구</button>
+      <button class="nav" data-view="convert"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg>문서 변환</button>
       <button class="nav" data-view="zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 4h20v4H2zM10 12h4"/></svg>압축</button>
       <button class="nav" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M8.5 9h7M8.5 13h4"/></svg>메모</button>
       <button class="nav" data-view="video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>동영상 받기</button>
@@ -156,6 +157,13 @@
       <div class="page-head"><div><h1>PDF 도구</h1><p class="muted">합치고, 나누고, 돌리고, 그림으로 바꿉니다. 파일은 이 PC 밖으로 나가지 않아요.</p></div>
         <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
       <div class="job" id="pdfJob"></div>
+    </section>
+
+    <!-- 문서 변환 -->
+    <section class="view page" id="view-convert" hidden>
+      <div class="page-head"><div><h1>문서 변환</h1><p class="muted">한글·워드·엑셀·파워포인트를 PDF로, PDF를 워드·한글로 바꿉니다. 파일은 이 PC 밖으로 나가지 않아요.</p></div>
+        <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
+      <div class="job" id="convJob"></div>
     </section>
 
     <!-- 압축 -->

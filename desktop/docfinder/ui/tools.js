@@ -393,17 +393,20 @@
       st.running = true; err(""); q(".job-result").hidden = true; render();
       const state = q(".job-state");
       try {
+        const opts = {};
+        root.querySelectorAll(".job-opts [name]").forEach((el) => (opts[el.name] = el.value));
         const { job } = await api("/api/job/new", {});
         for (let i = 0; i < st.files.length; i++) {
           const f = st.files[i];
-          state.textContent = `파일 준비 ${i + 1}/${st.files.length}`;
-          const r = await postRaw(`/api/job/upload?job=${job}`, f.file, { "X-Name": encodeURIComponent(f.file.name), "X-Rel": encodeURIComponent(f.rel), "Content-Type": "application/octet-stream" });
+          const say = (t) => (state.textContent = `${t} ${i + 1}/${st.files.length}`);
+          say("파일 준비");
+          // prep: 서버에 보내기 전에 화면에서 먼저 해 둘 일(한글 문서 읽기 등)
+          const up = st.op.prep ? await st.op.prep(f, opts, say) : { blob: f.file, name: f.file.name, rel: f.rel };
+          const r = await postRaw(`/api/job/upload?job=${job}`, up.blob, { "X-Name": encodeURIComponent(up.name), "X-Rel": encodeURIComponent(up.rel || up.name), "Content-Type": "application/octet-stream" });
           if (!r.ok) throw new Error(r.error || "파일을 읽지 못했습니다.");
         }
         state.textContent = "처리하는 중…";
-        const opts = {};
-        root.querySelectorAll(".job-opts [name]").forEach((el) => (opts[el.name] = el.value));
-        const r = await api("/api/job/run", { job, op: st.op.id, opts });
+        const r = await api("/api/job/run", { job, op: st.op.serverOp || st.op.id, opts });
         if (!r.ok) throw new Error(r.error || "처리하지 못했습니다.");
         showResult(r);
         st.files = [];
@@ -459,6 +462,53 @@
     { id: "pdf.fromimages", icon: "M8 4h12v11H8zM4 8v12h13M8 12l4-4 4 4 2-2 2 2", tip: "그림 여러 장을 PDF로", label: "그림 → PDF", run: "PDF로 만들기", accept: IMG_EXT, order: true, desc: "그림 여러 장을 위에서부터 순서대로 PDF 한 개로 묶습니다." },
     { id: "pdf.text", icon: "M5 5h14M12 5v14M9 19h6", tip: "글자만 텍스트로", perFile: true, label: "글자 뽑기", run: "글자만 저장", accept: PDF_EXT, desc: "PDF 안의 글자만 텍스트 파일(.txt)로 저장합니다. 스캔한 PDF는 글자가 없어 안 됩니다." },
   ]);
+  // ═════════════ 문서 변환. 한글 문서는 화면 안에서 rhwp(함께 들어 있는 엔진)가 읽는다.
+  let rhwpP = null;
+  const rhwp = () => (rhwpP = rhwpP || (async () => {
+    const cvx = document.createElement("canvas").getContext("2d");
+    globalThis.measureTextWidth = (font, text) => { cvx.font = font; return cvx.measureText(text).width; };
+    const mod = await import("/vendor/rhwp/rhwp.js");
+    await mod.default({ module_or_path: "/vendor/rhwp/rhwp_bg.wasm" });
+    return mod;
+  })().catch((e) => { rhwpP = null; throw new Error("한글 문서를 다루는 부분을 불러오지 못했습니다."); }));
+  const breathe = () => new Promise((ok) => setTimeout(ok, 20));   // 화면이 멈춘 듯 보이지 않게 글자를 그릴 틈을 준다
+  const HWP = ["hwp", "hwpx"];
+  async function hwpToPages(f, opts, say) {
+    if (!HWP.includes(extOf(f.file.name))) return { blob: f.file, name: f.file.name, rel: f.rel };
+    say("한글 문서 읽는 중"); await breathe();
+    const mod = await rhwp();
+    let doc;
+    try { doc = new mod.HwpDocument(new Uint8Array(await f.file.arrayBuffer())); }
+    catch { throw new Error(`한글 문서를 읽지 못했습니다: ${f.file.name} (손상되었거나 암호·보안이 걸린 문서일 수 있어요)`); }
+    try {
+      const n = doc.pageCount();
+      if (n > 500) throw new Error(`500쪽이 넘는 문서는 바꾸지 못합니다: ${f.file.name}`);
+      const svgs = [];
+      for (let i = 0; i < n; i++) { svgs.push(doc.renderPageSvg(i)); if (i % 5 === 4) { say(`쪽 그리는 중 ${i + 1}/${n} ·`); await breathe(); } }
+      return { blob: new Blob([JSON.stringify(svgs)]), name: f.file.name + ".svgpages" };
+    } finally { try { doc.free(); } catch {} }
+  }
+  async function pdfToHwp(f, opts, say) {
+    say("PDF 읽는 중"); await breathe();
+    const mod = await rhwp();
+    let doc;
+    try { doc = mod.HwpDocument.importPdf(new Uint8Array(await f.file.arrayBuffer()), {}); }
+    catch { throw new Error(`이 PDF는 한글로 바꾸지 못했습니다: ${f.file.name} (암호가 걸렸거나 손상된 파일일 수 있어요)`); }
+    try {
+      const hwp = opts.format === "hwp";
+      return { blob: new Blob([hwp ? doc.exportHwp() : doc.exportHwpx()]), name: f.file.name.replace(/\.pdf$/i, "") + (hwp ? ".hwp" : ".hwpx") };
+    } finally { try { doc.free(); } catch {} }
+  }
+  const boxNote = `<span class="muted">모양은 비슷하게 옮기지만, 글이 글상자로 나뉘어 고치기 불편할 수 있어요. 스캔한 PDF는 그림으로만 옮겨집니다.</span>`;
+  jobPanel($("convJob"), [
+    { id: "conv.topdf", icon: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6", tip: "한글·워드·엑셀·파워포인트 → PDF", perFile: true, label: "PDF로 바꾸기", run: "PDF로 바꾸기", accept: ["hwp", "hwpx", "doc", "docx", "xls", "xlsx", "ppt", "pptx"], prep: hwpToPages,
+      desc: "한글 문서는 모아가 직접 바꿉니다. 워드·엑셀·파워포인트는 이 PC에 깔린 MS Office(없으면 LibreOffice)를 써서 바꿉니다." },
+    { id: "conv.pdf2docx", icon: "M4 5h7v14H4zM13 9h7M13 13h7M13 17h5M6.5 9l1 5 1-3 1 3 1-5", tip: "PDF를 고칠 수 있는 워드로", perFile: true, label: "PDF → 워드", run: "워드로 바꾸기", accept: PDF_EXT,
+      desc: "PDF를 워드(DOCX) 문서로 바꿉니다. 이 PC에 깔린 MS 워드(없으면 LibreOffice)를 씁니다.", opts: boxNote },
+    { id: "conv.pdf2hwp", serverOp: "conv.save", icon: "M4 5h7v14H4zM13 9h7M13 13h7M13 17h5M6 9v6M9 9v6M6 12h3", tip: "PDF를 한글 문서로", perFile: true, label: "PDF → 한글", run: "한글로 바꾸기", accept: PDF_EXT, prep: pdfToHwp,
+      desc: "PDF를 한글 문서로 바꿉니다.", opts: `<label>형식<select name="format"><option value="hwpx">HWPX (새 형식)</option><option value="hwp">HWP</option></select></label>${boxNote}` },
+  ]);
+
   jobPanel($("zipJob"), [
     { id: "zip.make", icon: "M4 8h16v12H4zM3 4h18v4H3zM10 12h4", tip: "파일·폴더를 하나로 묶기", label: "압축하기", run: "ZIP으로 묶기", folder: true, desc: "파일이나 폴더를 압축 파일 하나로 묶습니다. 암호를 걸려면 형식을 7z로 골라 주세요.", opts: `<label>형식<select name="format"><option value="zip">ZIP</option><option value="7z">7z</option></select></label><label>암호<input name="password" type="password" placeholder="7z일 때만" autocomplete="new-password"></label>` },
     { id: "zip.extract", icon: "M4 12v8h16v-8M12 15V4M8 8l4-4 4 4", tip: "ZIP·7z·RAR 풀기", perFile: true, label: "풀기", run: "압축 풀기", accept: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "iso", "cab", "lzh", "arj"], desc: "ZIP·7z·RAR·TAR·ISO 파일을 같은 이름의 폴더로 풉니다. (알집 ALZ·EGG는 풀지 못합니다.)", opts: `<label>암호<input name="password" type="password" placeholder="암호가 있을 때만" autocomplete="off"></label>` },
