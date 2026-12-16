@@ -1,0 +1,76 @@
+# 모아찾기(Windows 프로그램) 빌드: 실제 Windows에서 테스트 → 실행 파일 → 설치 파일.
+# 결과물은 실행 기록의 Artifacts 에서 내려받는다.
+name: desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: desktop/requirements-dev.txt
+      - name: 의존성 설치
+        run: pip install -r requirements-dev.txt
+      - name: 내장 모델 받기 (multilingual-e5-small, MIT)
+        run: |
+          New-Item -ItemType Directory -Force model | Out-Null
+          $base = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/main"
+          Invoke-WebRequest "$base/onnx/model_quantized.onnx" -OutFile model/model_quantized.onnx
+          Invoke-WebRequest "$base/tokenizer.json" -OutFile model/tokenizer.json
+      - name: 테스트 (뜻 검색 포함)
+        env:
+          MOAFINDER_MODEL: ${{ github.workspace }}\desktop\model
+          PYTHONUTF8: "1"
+        run: python -m pytest -q tests
+      - name: 실행 파일 만들기
+        run: pyinstaller --noconfirm build/moafinder.spec
+      - name: 만든 실행 파일 점검 (서버 모드로 띄워 실제 검색)
+        env:
+          MOAFINDER_DATA: ${{ runner.temp }}\moadata
+        run: |
+          $urlFile = "$env:RUNNER_TEMP\url.txt"
+          $p = Start-Process -FilePath dist\MoaFinder\MoaFinder.exe -ArgumentList "--serve","--url-file",$urlFile -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $urlFile); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $urlFile)) { throw "실행 파일이 뜨지 않았습니다" }
+          $url = Get-Content $urlFile
+          $base = $url.Split("/?")[0]; $token = $url.Split("k=")[1]
+          $h = @{ "X-Token" = $token }
+          $samples = (Resolve-Path ..\samples).Path
+          Invoke-RestMethod "$base/api/folders/add" -Method Post -Headers $h -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes((@{ path = $samples } | ConvertTo-Json)))
+          for ($i = 0; $i -lt 90; $i++) { $s = Invoke-RestMethod "$base/api/status" -Headers $h; if ($s.stats.ok -ge 5 -and -not $s.index.running) { break }; Start-Sleep 1 }
+          $s | ConvertTo-Json -Depth 4
+          if ($s.stats.ok -lt 5) { throw "문서를 읽지 못했습니다" }
+          if (-not $s.semantic) { throw "내장 모델이 실행 파일에 들어가지 않았습니다" }
+          $q = [uri]::EscapeDataString("월급날이 언제야?")
+          $r = Invoke-RestMethod "$base/api/search?q=$q" -Headers $h
+          $r.summary | ConvertTo-Json
+          if ($r.files.Count -lt 1) { throw "검색 결과가 없습니다" }
+          Stop-Process -Id $p.Id -Force
+      - name: 설치 파일 만들기
+        env:
+          MOA_VERSION: 0.1.${{ github.run_number }}
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" build\installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoaFinder-Setup
+          path: desktop/dist/MoaFinder-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
