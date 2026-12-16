@@ -1,4 +1,4 @@
-"""도구 모음: 화면 캡처·녹화, PDF, 압축. 모두 이 PC 안에서만 처리하고, 결과는 '문서\\모아찾기' 폴더에 둔다."""
+"""도구 모음: 화면 캡처·녹화, PDF, 압축. 모두 이 PC 안에서만 처리하고, 결과는 '문서\\모아' 폴더에 둔다."""
 from __future__ import annotations
 
 import io
@@ -62,14 +62,18 @@ def default_inbox_dir() -> Path:
     if os.environ.get("MOAFINDER_INBOX"):
         return Path(os.environ["MOAFINDER_INBOX"])
     docs = Path.home() / "Documents"
-    return (docs if docs.is_dir() else Path.home()) / "모아찾기 보관함"
+    base = docs if docs.is_dir() else Path.home()
+    old = base / "모아찾기 보관함"      # 이름을 바꾸기 전에 만든 폴더가 있으면 그대로 쓴다
+    return old if old.is_dir() else base / "모아 보관함"
 
 
 def default_out_dir() -> Path:
     if os.environ.get("MOAFINDER_OUT"):
         return Path(os.environ["MOAFINDER_OUT"])
     docs = Path.home() / "Documents"
-    return (docs if docs.is_dir() else Path.home()) / "모아찾기"
+    base = docs if docs.is_dir() else Path.home()
+    old = base / "모아찾기"             # 이름을 바꾸기 전에 만든 폴더가 있으면 그대로 쓴다
+    return old if old.is_dir() else base / "모아"
 
 
 def stamp() -> str:

@@ -6,18 +6,18 @@
 #define Edition GetEnv("MOA_EDITION")
 #if Edition == "work"
   #define SrcDir "..\dist-work\MoaFinder"
-  #define OutName "MoaFinder-Work-Setup"
+  #define OutName "Moa-Work-Setup"
 #else
   #define SrcDir "..\dist\MoaFinder"
-  #define OutName "MoaFinder-Setup"
+  #define OutName "Moa-Setup"
 #endif
 [Setup]
 AppId={{6C0B7B1E-5C0E-4E0A-9D2B-5A3B8C1F7E21}
-AppName=모아찾기
+AppName=모아
 AppVersion={#AppVer}
 AppPublisher=MoaFinder
 DefaultDirName={localappdata}\Programs\MoaFinder
-DefaultGroupName=모아찾기
+DefaultGroupName=모아
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -25,7 +25,7 @@ OutputBaseFilename={#OutName}-{#AppVer}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayName=모아찾기
+UninstallDisplayName=모아
 
 [Languages]
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
@@ -36,9 +36,14 @@ Name: "desktopicon"; Description: "바탕 화면에 바로 가기 만들기"; Fl
 [Files]
 Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
+[InstallDelete]
+; 이름을 바꾸기 전(모아찾기)의 바로 가기를 지운다
+Type: files; Name: "{group}\모아찾기.lnk"
+Type: files; Name: "{userdesktop}\모아찾기.lnk"
+
 [Icons]
-Name: "{group}\모아찾기"; Filename: "{app}\MoaFinder.exe"
-Name: "{userdesktop}\모아찾기"; Filename: "{app}\MoaFinder.exe"; Tasks: desktopicon
+Name: "{group}\모아"; Filename: "{app}\MoaFinder.exe"
+Name: "{userdesktop}\모아"; Filename: "{app}\MoaFinder.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\MoaFinder.exe"; Description: "모아찾기 실행"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MoaFinder.exe"; Description: "모아 실행"; Flags: nowait postinstall skipifsilent

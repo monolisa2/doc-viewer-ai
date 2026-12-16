@@ -1,4 +1,4 @@
-# 모아찾기 보안 설명서 (회사 보안 담당자용)
+# 모아 보안 설명서 (회사 보안 담당자용)
 
 ## 한 줄 요약
 문서 내용·찾은 말·메모·캡처는 **PC 밖으로 나가지 않습니다.** 서버가 없고, 사용 기록을 모으지 않으며, 자동 업데이트도 없습니다.
@@ -24,7 +24,7 @@
 | 무엇 | 어디 |
 |---|---|
 | 색인(문서에서 뽑은 글, 벡터), 메모, 설정, 찾은 말 기록(최근 8개) | `%LOCALAPPDATA%\MoaFinder\index.db` |
-| 캡처·녹화·PDF/압축 결과·메모 내보내기 | `문서\모아찾기` (설정 또는 policy.json 으로 변경) |
+| 캡처·녹화·PDF/압축 결과·메모 내보내기 | `문서\모아` (설정 또는 policy.json 으로 변경) |
 
 색인에는 문서 본문이 평문으로 들어 있습니다. PC 디스크 암호화(BitLocker)를 권합니다. 프로그램을 지워도 위 두 폴더는 남으니, 완전히 지우려면 직접 삭제해 주세요.
 
@@ -40,17 +40,17 @@
 {
   "disable": ["video", "clean"],
   "folders": ["\\\\fileserver\\공용문서"],
-  "outDir": "D:\\모아찾기"
+  "outDir": "D:\\모아"
 }
 ```
 - `disable`: 숨길 메뉴 — `capture`, `pdf`, `zip`, `notes`, `video`, `clean`. `video` 는 요청 자체도 거절합니다.
 - `folders`: 처음 실행할 때 자동으로 찾을 폴더에 넣습니다.
 - `outDir`: 결과 저장 폴더를 고정합니다.
-- `inbox`: 보관함 폴더 위치(기본 `문서\모아찾기 보관함`).
+- `inbox`: 보관함 폴더 위치(기본 `문서\모아 보관함`).
 
 ## 조용히 설치 (배포 도구용)
 ```bat
-MoaFinder-Work-Setup-0.1.N.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+Moa-Work-Setup-0.1.N.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 제거: `"%LOCALAPPDATA%\Programs\MoaFinder\unins000.exe" /VERYSILENT`
 
