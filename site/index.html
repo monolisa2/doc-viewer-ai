@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>모아 — 내 PC 문서를 찾아서 정리해 주는 프로그램</title>
+<meta name="description" content="한글·PDF·워드·엑셀 문서 안의 내용까지 찾아 주고, 화면 캡처·PDF·압축·메모까지 한데 모은 Windows 프로그램. 인터넷 없이 내 PC 안에서만 동작합니다.">
+<style>
+  @font-face { font-family: "Freesentation"; src: url("Freesentation-4Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Freesentation"; src: url("Freesentation-6SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Freesentation"; src: url("Freesentation-8ExtraBold.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+  :root { --fg: #171a21; --muted: #5b6272; --line: #e4e7ee; --accent: #3b5bfd; --accent-strong: #2743d8; --bg: #f5f6fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--fg); background: #fff; font-family: "Freesentation", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; font-size: 18px; line-height: 1.6; letter-spacing: -.1px; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent-strong); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 24px; text-decoration: none; color: var(--fg); }
+  .logo i { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #4c6bff, #7a4dff); display: grid; place-items: center; }
+  .logo b { color: var(--accent); }
+  header nav a { margin-left: 22px; text-decoration: none; color: var(--muted); font-size: 16px; }
+  .hero { text-align: center; padding: 56px 0 28px; background: linear-gradient(180deg, #eef1ff 0%, #fff 78%); }
+  h1 { font-size: clamp(34px, 5.4vw, 58px); line-height: 1.18; margin: 0 0 18px; font-weight: 800; letter-spacing: -1.2px; text-wrap: balance; }
+  h1 em { font-style: normal; color: var(--accent); }
+  .lead { font-size: clamp(18px, 2.1vw, 21px); color: var(--muted); max-width: 660px; margin: 0 auto 30px; text-wrap: pretty; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; background: linear-gradient(135deg, #4c6bff, #6a4dff); color: #fff; font-weight: 600; font-size: 19px; padding: 16px 30px; border-radius: 14px; text-decoration: none; box-shadow: 0 10px 26px rgba(59, 91, 253, .28); }
+  .btn:hover { filter: brightness(1.06); }
+  .fine { font-size: 15px; color: var(--muted); margin-top: 14px; }
+  .shot { margin: 40px auto 0; max-width: 1000px; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 24px 60px rgba(31, 41, 90, .16); }
+  .shot img, .card img { display: block; width: 100%; height: auto; }
+  section { padding: 64px 0; }
+  h2 { font-size: clamp(26px, 3.4vw, 36px); font-weight: 800; letter-spacing: -.6px; margin: 0 0 10px; text-align: center; text-wrap: balance; }
+  .sub { text-align: center; color: var(--muted); margin: 0 auto 36px; max-width: 620px; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .point { background: var(--bg); border-radius: 16px; padding: 26px; }
+  .point strong { display: block; font-size: 21px; margin-bottom: 6px; }
+  .point p { margin: 0; color: var(--muted); font-size: 17px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .card { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: #fff; }
+  .card div { padding: 20px 22px 22px; }
+  .card strong { font-size: 20px; }
+  .card p { margin: 4px 0 0; color: var(--muted); font-size: 16.5px; }
+  .tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .tool { border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .tool strong { display: block; } .tool span { color: var(--muted); font-size: 15.5px; }
+  .gray { background: var(--bg); }
+  .steps { max-width: 720px; margin: 0 auto; padding: 0; list-style: none; counter-reset: s; }
+  .steps li { counter-increment: s; position: relative; padding: 0 0 22px 54px; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 0; width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 800; display: grid; place-items: center; }
+  .steps p { margin: 2px 0 0; color: var(--muted); font-size: 16.5px; }
+  .notes { max-width: 760px; margin: 0 auto; color: var(--muted); font-size: 16.5px; padding-left: 20px; }
+  .notes li { margin-bottom: 8px; }
+  footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: 15px; text-align: center; }
+  @media (max-width: 860px) { .three, .two { grid-template-columns: 1fr; } .tools { grid-template-columns: 1fr 1fr; } header nav a:not(:last-child) { display: none; } section { padding: 48px 0; } }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="wrap">
+    <header>
+      <a class="logo" href="./"><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg></i><span>모<b>아</b></span></a>
+      <nav><a href="#features">기능</a><a href="#install">설치 방법</a><a href="https://github.com/monolisa2/doc-viewer-ai">GitHub</a></nav>
+    </header>
+    <h1>"그 문서 어디 있더라?"<br><em>물어보면 찾아서 정리</em>해 줍니다</h1>
+    <p class="lead">한글·PDF·워드·엑셀 문서 안의 내용까지 찾아 주고, 화면 캡처·PDF·압축·메모까지 한데 모았습니다. 인터넷 없이 내 PC 안에서만 동작합니다.</p>
+    <a class="btn" href="https://github.com/monolisa2/doc-viewer-ai/releases/latest/download/Moa-Setup.exe" data-testid="download">Windows용 내려받기 <small>(무료)</small></a>
+    <p class="fine">Windows 10·11 · 약 160MB · 관리자 권한 없이 설치</p>
+    <div class="shot"><img src="img/result.png" alt="‘월급날이 언제야?’라고 물으면 취업규칙 문서에서 ‘급여는 매월 25일에 지급합니다’ 문장을 찾아 보여 주는 화면" width="2560" height="1600"></div>
+  </div>
+</div>
+
+<section>
+  <div class="wrap three">
+    <div class="point"><strong>내 PC 밖으로 나가지 않아요</strong><p>문서 내용도, 찾은 말도 어디로 보내지 않습니다. 서버도 가입도 없습니다. 회사 문서도 그대로 쓸 수 있습니다.</p></div>
+    <div class="point"><strong>문장으로 물어봐도 됩니다</strong><p>‘월급날’이라는 말이 문서에 없어도 ‘급여 지급일’ 조항을 찾아 줍니다. 뜻이 비슷한 내용을 찾는 모델이 프로그램 안에 들어 있습니다.</p></div>
+    <div class="point"><strong>쓰는 만큼 돈이 들지 않아요</strong><p>AI 서비스에 연결하지 않으므로 이용료도 토큰도 없습니다. 없는 말을 지어내지 않고, 문서에 있는 문장을 그대로 보여 줍니다.</p></div>
+  </div>
+</section>
+
+<section class="gray" id="features">
+  <div class="wrap">
+    <h2>폴더만 정해 두면 됩니다</h2>
+    <p class="sub">문서가 있는 폴더를 한 번 고르면 읽어서 기억해 둡니다. 파일을 넣거나 고치면 몇 초 안에 알아챕니다.</p>
+    <div class="two">
+      <div class="card"><img src="img/quick.png" alt="화면 가운데 뜨는 작은 찾기 창" width="1520" height="1000" loading="lazy"><div><strong>어디서나 Ctrl+Alt+F</strong><p>다른 일을 하다가도 단축키 하나로 작은 찾기 창이 뜹니다. Enter를 누르면 문서가 열립니다.</p></div></div>
+      <div class="card"><img src="img/home.png" alt="종류와 기간으로 좁혀 찾는 첫 화면" width="2560" height="1600" loading="lazy"><div><strong>종류·기간으로 좁히기</strong><p>한글, PDF, 워드, 엑셀, 파워포인트, 메일까지. 스캔한 PDF와 그림 속 글자도 읽을 수 있습니다.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>자주 쓰는 도구도 한데 모았습니다</h2>
+    <p class="sub">프로그램을 여러 개 깔 필요가 없습니다.</p>
+    <div class="tools">
+      <div class="tool"><strong>화면 캡처·녹화</strong><span>영역·창·스크롤 캡처, 꾸미기, 글자 뽑기, GIF·MP4 녹화</span></div>
+      <div class="tool"><strong>PDF 도구</strong><span>합치기, 나누기, 돌리기, 그림으로, 암호, 용량 줄이기</span></div>
+      <div class="tool"><strong>압축</strong><span>ZIP·7Z 만들기, RAR·ISO 등 풀기</span></div>
+      <div class="tool"><strong>메모</strong><span>바로 적고, 찾기에서 문서와 함께 찾기</span></div>
+      <div class="tool"><strong>보관함</strong><span>파일을 끌어다 놓으면 바로 찾아집니다</span></div>
+      <div class="tool"><strong>파일 정리</strong><span>큰 파일, 똑같은 파일 찾기</span></div>
+      <div class="tool"><strong>동영상 받기</strong><span>주소를 넣어 받기(보호된 영상은 안 됩니다)</span></div>
+      <div class="tool"><strong>즐겨찾기·내보내기</strong><span>자주 여는 문서 고정, 찾은 결과를 표로</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="gray" id="install">
+  <div class="wrap">
+    <h2>설치 방법</h2>
+    <p class="sub">3분이면 됩니다.</p>
+    <ol class="steps">
+      <li><strong>위의 ‘Windows용 내려받기’를 누릅니다.</strong><p><code>Moa-Setup.exe</code> 파일이 받아집니다.</p></li>
+      <li><strong>받은 파일을 실행합니다.</strong><p>“Windows의 PC 보호” 창이 뜨면 <b>추가 정보 → 실행</b>을 누르세요. 아직 코드 서명을 하지 않아서 뜨는 안내입니다.</p></li>
+      <li><strong>문서가 있는 폴더를 고릅니다.</strong><p>처음 실행하면 폴더를 고르라고 안내합니다. 읽는 동안에도 낱말로는 바로 찾을 수 있습니다.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>미리 알아 두세요</h2>
+    <p class="sub">할 수 없는 것도 솔직하게 적습니다.</p>
+    <ul class="notes">
+      <li>답을 새 문장으로 지어서 써 주지는 않습니다. 문서에 있는 문장을 찾아 그대로 보여 줍니다.</li>
+      <li>암호가 걸린 문서, 배포용 한글 문서는 읽지 못합니다.</li>
+      <li>문서가 아주 많으면 처음에 뜻 분석이 오래 걸립니다(2만 개에 1시간 반쯤). 그동안에도 낱말 찾기는 됩니다.</li>
+      <li>동영상 받기는 사이트 약관을 지켜 쓰세요. 보호(DRM)를 푸는 기능은 없습니다.</li>
+      <li>아직 시험판입니다. 문제가 있으면 <a href="https://github.com/monolisa2/doc-viewer-ai/issues">GitHub 이슈</a>로 알려 주세요.</li>
+    </ul>
+  </div>
+</section>
+
+<footer><div class="wrap">모아 · 무료 · 함께 들어 있는 프로그램의 사용 조건은 <a href="https://github.com/monolisa2/doc-viewer-ai/blob/main/desktop/THIRD_PARTY_NOTICES.txt">여기</a> · <a href="https://github.com/monolisa2/doc-viewer-ai/blob/main/desktop/SECURITY.md">보안 설명서</a></div></footer>
+</body>
+</html>

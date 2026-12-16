@@ -385,3 +385,9 @@ def test_pdf_reading_is_safe_across_threads():
     with ThreadPoolExecutor(8) as pool:
         out = list(pool.map(lambda _: len(read(pdf)), range(48)))
     assert out == [20] * 48
+
+
+def test_summary_skips_number_only_lines(app):
+    r = app.searcher.search("급여 지급일이 언제야?")
+    assert r["summary"] and all("지급" in s["text"] or len(s["text"]) > 30 for s in r["summary"])
+    assert not any(s["text"].startswith("5 년 17 일") for s in r["summary"])
