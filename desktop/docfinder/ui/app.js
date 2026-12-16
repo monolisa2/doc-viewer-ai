@@ -11,11 +11,12 @@
     return res.json();
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", xlsx: "엑셀", pptx: "PPT", txt: "텍스트" };
-  const FILTERS = [["", "전체"], ["hwp", "한글(HWP)"], ["hwpx", "한글(HWPX)"], ["pdf", "PDF"], ["docx", "워드"], ["xlsx", "엑셀"], ["pptx", "파워포인트"], ["txt", "텍스트"]];
+  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", doc: "워드", xlsx: "엑셀", xls: "엑셀", pptx: "PPT", ppt: "PPT", mail: "메일", html: "웹문서", txt: "텍스트" };
+  const FILTERS = [["", "전체"], ["hwp", "한글"], ["pdf", "PDF"], ["word", "워드"], ["excel", "엑셀"], ["ppt", "파워포인트"], ["mail", "메일"], ["txt", "텍스트"]];
+  const PERIODS = [[0, "기간 전체"], [7, "최근 1주"], [30, "최근 1달"], [365, "최근 1년"]];
   const EXAMPLES = ["계약 기간이 언제까지야?", "연차 휴가는 며칠", "올해 부서별 예산", "지난 회의에서 정한 것"];
 
-  let state = { kind: "", mode: "content", terms: [], status: null, sel: null, lastQuery: "" };
+  let state = { kind: "", days: 0, mode: "content", terms: [], status: null, sel: null, lastQuery: "" };
   const fmtSize = (n) => n < 1024 ? `${n}B` : n < 1048576 ? `${(n / 1024).toFixed(0)}KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)}MB` : `${(n / 1073741824).toFixed(2)}GB`;
   const hooks = { status: [], show: [] };
 
@@ -55,12 +56,23 @@
   });
 
   // ───────── 찾기
-  $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("");
+  $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("")
+    + `<span class="chip-sep"></span><select id="period" class="chip-select" aria-label="고친 기간">${PERIODS.map(([d, l]) => `<option value="${d}">${l}</option>`).join("")}</select>`;
   $("kinds").addEventListener("click", (e) => {
     const b = e.target.closest(".chip"); if (!b) return;
     state.kind = b.dataset.kind;
-    document.querySelectorAll(".chip").forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", c === b); });
+    document.querySelectorAll("#kinds .chip").forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", c === b); });
     if (state.lastQuery) search(state.lastQuery);
+  });
+  $("period").addEventListener("change", () => { state.days = Number($("period").value); if (state.lastQuery) search(state.lastQuery); });
+  async function loadHistory() {
+    const r = await api("/api/history");
+    const box = $("history"); box.hidden = !(r.items || []).length;
+    box.innerHTML = `<span class="label">최근에 찾은 것</span>` + (r.items || []).map((x) => `<button type="button" class="example solid">${esc(x)}</button>`).join("") + `<button type="button" class="link" data-clear>지우기</button>`;
+  }
+  $("history").addEventListener("click", async (e) => {
+    if (e.target.closest("[data-clear]")) { await api("/api/history/clear", {}); return loadHistory(); }
+    const b = e.target.closest(".example"); if (b) { $("q").value = b.textContent; search(b.textContent); }
   });
   $("examples").innerHTML = `<span class="label">이렇게 물어보세요</span>` + EXAMPLES.map((x) => `<button type="button" class="example">${esc(x)}</button>`).join("");
   $("examples").addEventListener("click", (e) => { const b = e.target.closest(".example"); if (b) { $("q").value = b.textContent; search(b.textContent); } });
@@ -73,6 +85,7 @@
     $("results").hidden = true;
     closePreview();
     refreshOnboard();
+    loadHistory();
   }
 
   let seq = 0;
@@ -92,7 +105,7 @@
       if (mine === seq) renderNames(q, r.files || []);
       return;
     }
-    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
+    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}&since=${state.days ? Math.floor(Date.now() / 1000) - state.days * 86400 : 0}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
     if (mine !== seq) return; // 더 새 검색이 있으면 버린다
     state.terms = r.terms || [];
     render(r);
@@ -271,6 +284,7 @@
     }
     refreshOnboard();
     refreshRecent(st.ok);
+    document.querySelectorAll(".nav").forEach((b) => { if (s.disabled.includes(b.dataset.view)) b.hidden = true; });
     hooks.status.forEach((f) => f(s));
     return s;
   }
@@ -303,4 +317,5 @@
     } catch { setTimeout(loop, 3000); }
   })();
   $("q").focus();
+  loadHistory();
 })();

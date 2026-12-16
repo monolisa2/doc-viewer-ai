@@ -184,6 +184,9 @@ class Store:
             return self.x("INSERT INTO notes(title, body, flat, pinned, created, updated) VALUES (?,?,?,?,?,?)",
                           (title, body, flat, int(pinned), now, now)).lastrowid
 
+    def all_notes(self) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT id, title, body, updated FROM notes ORDER BY updated DESC")]
+
     def delete_note(self, note_id: int):
         self.x("DELETE FROM notes WHERE id = ?", (note_id,))
 

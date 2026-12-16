@@ -109,7 +109,7 @@ def already_running(name: str = "MoaFinder.SingleInstance") -> bool:
 
 
 OCR_PS = r'''
-param([string]$Path)
+param([string]$List)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $rt = [System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
@@ -121,10 +121,6 @@ $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType =
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
 $asTask = ($ext.GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
-$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
-$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $engine = $null
 foreach ($tag in @('ko', 'en-US')) {
   $lang = New-Object Windows.Globalization.Language $tag
@@ -132,46 +128,74 @@ foreach ($tag in @('ko', 'en-US')) {
 }
 if (-not $engine) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages() }
 if (-not $engine) { Write-Output '__NOENGINE__'; exit 0 }
-$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
 Write-Output ('__LANG__' + $engine.RecognizerLanguage.LanguageTag)
-foreach ($line in $result.Lines) { Write-Output $line.Text }
+$i = 0
+foreach ($Path in [IO.File]::ReadAllLines($List, [Text.Encoding]::UTF8)) {
+  Write-Output ('__FILE__' + $i); $i++
+  try {
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    foreach ($line in $result.Lines) { Write-Output $line.Text }
+    $stream.Dispose()
+  } catch { }
+}
 '''
 
 
-def ocr(image_path: Path) -> dict:
-    """Windows 에 들어 있는 글자 인식(OCR)으로 그림 속 글자를 읽는다. 인터넷을 쓰지 않는다."""
+def _prepare(src: Path, dst: Path):
+    from PIL import Image
+    with Image.open(src) as img:
+        img = img.convert("RGB")
+        big = max(img.size)
+        if big > 4000:      # 인식기가 받는 크기 한도 안으로
+            k = 4000 / big
+            img = img.resize((round(img.width * k), round(img.height * k)))
+        elif big < 1200:    # 작은 글자는 키워야 잘 읽힌다
+            img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
+        img.save(dst, "PNG", compress_level=1)
+
+
+def ocr_many(images: list[Path], timeout: float = 600) -> dict:
+    """그림 여러 장의 글자를 한 번에 읽는다(Windows 내장 인식기, 인터넷 없음). texts 는 그림 순서대로."""
     if not WIN:
         return {"ok": False, "error": "글자 읽기는 Windows 에서만 됩니다."}
-    from PIL import Image
+    import shutil
     tmp = Path(tempfile.mkdtemp(prefix="moa-ocr-"))
     try:
-        src = tmp / "in.png"
-        with Image.open(image_path) as img:
-            img = img.convert("RGB")
-            big = max(img.size)
-            if big > 4000:      # 인식기가 받는 크기 한도 안으로
-                k = 4000 / big
-                img = img.resize((round(img.width * k), round(img.height * k)))
-            elif big < 1200:    # 작은 글자는 키워야 잘 읽힌다
-                img = img.resize((img.width * 2, img.height * 2), Image.Resampling.LANCZOS)
-            img.save(src, "PNG")
+        paths = []
+        for i, src in enumerate(images):
+            dst = tmp / f"{i:04d}.png"
+            _prepare(src, dst)
+            paths.append(str(dst))
+        (tmp / "list.txt").write_text("\n".join(paths), encoding="utf-8")
         script = tmp / "ocr.ps1"
         script.write_text(OCR_PS, encoding="utf-8-sig")
         # 예전 Windows PowerShell(5.1)이어야 한다. 새 PowerShell(7)에서 물려받은 모듈 경로는 지운다.
         exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
-        r = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Path", str(src)],
-                           capture_output=True, timeout=60, creationflags=NO_WINDOW, env=env)
+        r = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), "-List", str(tmp / "list.txt")],
+                           capture_output=True, timeout=timeout, creationflags=NO_WINDOW, env=env)
         out = r.stdout.decode("utf-8", "replace").replace("\r", "")
         if "__NOENGINE__" in out:
             return {"ok": False, "error": "Windows 에 글자 인식 언어가 없습니다. 설정 → 시간 및 언어 → 언어에서 한국어의 ‘광학 문자 인식’을 설치해 주세요."}
-        if r.returncode != 0 or "__LANG__" not in out:
+        if "__LANG__" not in out:
             return {"ok": False, "error": "글자를 읽지 못했습니다.", "detail": (r.stderr.decode("utf-8", "replace") + out)[-600:]}
-        head, _, body = out.partition("__LANG__")
-        lang, _, text = body.partition("\n")
-        return {"ok": True, "text": text.strip(), "lang": lang.strip()}
+        head, *blocks = out.split("__FILE__")
+        texts = [""] * len(images)
+        for b in blocks:
+            idx, _, text = b.partition("\n")
+            if idx.strip().isdigit() and int(idx) < len(texts):
+                texts[int(idx)] = text.strip()
+        return {"ok": True, "texts": texts, "lang": head.partition("__LANG__")[2].strip()}
     except (subprocess.TimeoutExpired, OSError):
         return {"ok": False, "error": "글자를 읽지 못했습니다."}
     finally:
-        import shutil
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def ocr(image_path: Path) -> dict:
+    r = ocr_many([image_path], timeout=60)
+    return {"ok": True, "text": r["texts"][0], "lang": r["lang"]} if r.get("ok") else r

@@ -1,5 +1,6 @@
 """도구(캡처·PDF·압축·메모·이름 찾기) 테스트. 화면 없이 도는 것만."""
 import io
+import sys
 import zipfile
 from pathlib import Path
 
@@ -303,3 +304,47 @@ def test_ocr_reads_text_on_windows(tmp_path):
     r = tools.winapi.ocr(p)
     assert r["ok"], r
     assert "HELLO" in r["text"].upper() and "2026" in r["text"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows 글자 인식")
+def test_scanned_pdf_is_indexed_with_ocr(tmp_path):
+    from PIL import Image, ImageDraw, ImageFont
+    from docfinder.server import App
+    from docfinder.store import Store
+    from docfinder import tools
+    img = Image.new("RGB", (1400, 500), "white")
+    try:
+        font = ImageFont.truetype("arial.ttf", 64)
+    except OSError:
+        font = ImageFont.load_default(64)
+    ImageDraw.Draw(img).text((60, 80), "QUARTERLY BUDGET REPORT\nINVOICE NUMBER 48213", fill="black", font=font)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    img.save(docs / "scan.pdf", "PDF", resolution=150)
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    r = a.searcher.search("BUDGET")
+    errors = store.stats()
+    store.close()
+    assert r["files"] and r["files"][0]["snippets"][0]["loc"].endswith("스캔"), errors
+
+
+def test_scanned_pdf_path_with_fake_reader(tmp_path, monkeypatch):
+    """글자 인식기를 가짜로 바꿔, 스캔 PDF → 색인 → 찾기 흐름만 어느 OS에서나 확인한다."""
+    from docfinder import indexer, winapi
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    Image.new("RGB", (600, 300), "white").save(docs / "scan.pdf", "PDF")
+    monkeypatch.setattr(winapi, "WIN", True)
+    monkeypatch.setattr(winapi, "ocr_many", lambda images: {"ok": True, "texts": ["납품 확인서 제 48213 호"] * len(images), "lang": "ko"})
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    r = a.searcher.search("납품 확인서")
+    assert r["files"][0]["snippets"][0]["loc"] == "1쪽 · 스캔"
+    monkeypatch.setattr(winapi, "WIN", False)
+    assert a.set_settings({"ocrScans": False})["ocrScans"] is False
+    store.close()

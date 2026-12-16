@@ -142,3 +142,107 @@ def test_server_requires_token_and_local_host(app):
         assert app.open_path("/etc/passwd", False) == {"ok": False, "error": "열 수 없는 위치입니다."}
     finally:
         httpd.shutdown()
+
+
+# ───────── 예전 형식·메일·웹문서, 필터, 기록, 회사 설정
+FIX = Path(__file__).parent / "fixtures"
+
+
+def test_old_office_formats():
+    assert "지체상금" in read(FIX / "용역계약서_가상.doc")[0].text
+    xls = read(FIX / "2026_예산_가상.xls")
+    assert len(xls) == 2 and xls[0].where.endswith("시트") and "개발팀" in xls[0].text
+    ppt = read(FIX / "발표자료_가상.ppt")
+    assert [p.where for p in ppt] == ["1번 슬라이드", "2번 슬라이드"]
+
+
+def test_mail_and_html(tmp_path):
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["Subject"] = "3분기 워크숍 장소 안내"
+    m["From"] = "kim@example.com"
+    m.set_content("워크숍은 강릉 연수원에서 엽니다.")
+    m.add_alternative("<p>워크숍은 <b>강릉 연수원</b>에서 엽니다.</p><script>alert(1)</script>", subtype="html")
+    (tmp_path / "안내.eml").write_bytes(bytes(m))
+    t = read(tmp_path / "안내.eml")[0].text
+    assert "3분기 워크숍 장소 안내" in t and "강릉 연수원" in t and "alert" not in t
+    (tmp_path / "공지.html").write_text("<html><head><style>p{}</style><title>사내 공지</title></head><body><p>주차장 공사는 5월에 끝납니다.</p></body></html>", encoding="utf-8")
+    t = read(tmp_path / "공지.html")[0].text
+    assert "주차장 공사" in t and "p{}" not in t
+
+
+def test_kind_groups_and_period(app, docs):
+    for f in FIX.iterdir():
+        shutil.copy(f, docs / f.name)
+    old = docs / "용역계약서_가상.docx"
+    os.utime(old, (1_000_000_000, 1_000_000_000))
+    app.indexer.run()
+    kinds = {f["kind"] for f in app.searcher.search("예산", kind="excel")["files"]}
+    assert kinds == {"xls", "xlsx"}
+    assert {f["kind"] for f in app.searcher.search("지체상금", kind="word")["files"]} == {"doc", "docx"}
+    import time
+    recent = app.searcher.search("지체상금", since=time.time() - 86400)["files"]
+    assert [f["name"] for f in recent] == ["용역계약서_가상.doc"]
+
+
+def test_history_settings_and_notes_export(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOAFINDER_OUT", str(tmp_path / "out"))
+    for q in ["가나", "다라", "가나"]:
+        app.remember(q)
+    assert app.history()[:2] == ["가나", "다라"]
+    assert app.set_settings({"afterCapture": "clip"})["afterCapture"] == "clip"
+    assert app.set_settings({"hotkeys": {"region": "q"}})["hotkeys"]["region"] == "Q"
+    assert not app.set_settings({"hotkeys": {"full": "Q"}})["ok"]       # 겹침
+    assert not app.set_settings({"hotkeys": {"full": "가"}})["ok"]
+    assert app.export_notes()["ok"] is False
+    app.store.save_note(None, "장보기", "우유\n달걀", False, 1.0)
+    r = app.export_notes()
+    assert r["count"] == 1 and "우유" in next(Path(r["folder"]).iterdir()).read_text(encoding="utf-8-sig")
+
+
+def test_policy_disables_features(tmp_path):
+    store = Store(tmp_path / "p" / "index.db")
+    a = App(store, None, policy={"disable": ["video"], "outDir": str(tmp_path)})
+    httpd, url = serve(a)
+    try:
+        base = url.split("/?")[0]
+        assert json.loads(_get(base + "/api/status", a.token)[1])["disabled"] == ["video"]
+        req = urllib.request.Request(base + "/api/video/start", data=b'{"url":"http://127.0.0.1:1/x.mp4"}', headers={"X-Token": a.token, "Content-Type": "application/json"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 403
+        assert a.out_dir() == tmp_path and a.settings()["outDirLocked"]
+    finally:
+        httpd.shutdown()
+        store.close()
+
+
+def test_no_outside_connections(tmp_path, docs, embedder, monkeypatch):
+    """문서를 읽고 찾는 동안 내 PC(127.0.0.1) 밖으로 나가는 연결이 하나도 없어야 한다."""
+    import socket
+    outside = []
+    real = socket.socket.connect
+
+    def spy(self, addr, *a):
+        if isinstance(addr, tuple) and addr[0] not in ("127.0.0.1", "::1", "localhost"):
+            outside.append(addr)
+        return real(self, addr, *a)
+
+    monkeypatch.setattr(socket.socket, "connect", spy)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: outside.append(host) if host not in ("127.0.0.1", "localhost", None, "") else [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host or "127.0.0.1", a[0] if a else 0))])
+    store = Store(tmp_path / "n" / "index.db")
+    a = App(store, embedder)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    httpd, url = serve(a)
+    try:
+        base = url.split("/?")[0]
+        from urllib.parse import quote
+        assert _get(base + "/api/search?q=" + quote("지체상금"), a.token)[0] == 200
+        assert _get(base + "/api/names?q=pdf", a.token)[0] == 200
+        a.store.save_note(None, "t", "b", False, 1.0)
+        a.export_notes()
+    finally:
+        httpd.shutdown()
+        store.close()
+    assert outside == []

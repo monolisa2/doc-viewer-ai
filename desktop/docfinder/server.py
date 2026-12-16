@@ -24,13 +24,19 @@ from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
 from . import winapi
-from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_out_dir
+from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_out_dir, safe_name, unique_path
 
 UI_DIR = Path(__file__).parent / "ui"
 
 
 class App:
-    def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600, ui=None, grabber=None):
+    HOTKEYS = (("region", "A", "영역 캡처"), ("full", "S", "전체 캡처"), ("window", "W", "창 캡처"), ("recstop", "R", "녹화 멈춤"))
+
+    def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600, ui=None, grabber=None, policy: dict | None = None):
+        # policy: 회사에서 미리 정해 두는 값(policy.json). disable 에 든 기능은 화면에서 숨기고 요청도 거절한다.
+        self.policy = policy or {}
+        self.disabled = {str(x) for x in self.policy.get("disable") or []}
+        self.apply_hotkeys = None       # 창 실행 때 app.py 가 채운다
         self.store = store
         self.embedder = embedder
         self.indexer = Indexer(store, embedder)
@@ -39,6 +45,10 @@ class App:
         self.token = secrets.token_urlsafe(24)
         self.pick_folder = pick_folder  # 창에서 폴더 고르기(없으면 화면에서 경로를 직접 입력)
         self.capture = Capture(self.out_dir, grabber=grabber, ui=ui)
+        self.capture.after = lambda: self.store.get("after_capture", "edit")
+        for f in self.policy.get("folders") or []:
+            if isinstance(f, str) and Path(f).is_dir():
+                store.add_folder(str(Path(f)))
         self.jobs = Jobs(store.path.parent / "work", self.out_dir)
         self.video = Downloader(self.out_dir)
         self.cleaner = Cleaner(store)
@@ -48,9 +58,33 @@ class App:
 
     def settings(self) -> dict:
         return {"outDir": str(self.out_dir()), "autostart": winapi.get_autostart(), "canAutostart": winapi.autostart_command() is not None,
-                "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None}
+                "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None,
+                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN,
+                "hotkeys": self.hotkey_letters(), "hotkeyNames": {k: n for k, _, n in self.HOTKEYS}, "canHotkeys": self.apply_hotkeys is not None,
+                "outDirLocked": bool(self.policy.get("outDir")) and not self.store.get("out_dir")}
 
     def set_settings(self, b: dict) -> dict:
+        if b.get("afterCapture") in ("edit", "clip"):
+            self.store.set("after_capture", b["afterCapture"])
+        if "ocrScans" in b:
+            self.store.set("ocr_scans", "1" if b["ocrScans"] else "0")
+            if b["ocrScans"]:
+                self.store.set("ocr_pass", "0")   # 다음에 훑을 때 스캔 문서를 다시 읽는다
+                self.auto.kick()
+        if isinstance(b.get("hotkeys"), dict):
+            new = {k: str(v).upper() for k, v in b["hotkeys"].items() if k in self.hotkey_letters()}
+            merged = {**self.hotkey_letters(), **new}
+            if any(len(v) != 1 or not ("A" <= v <= "Z" or "0" <= v <= "9") for v in new.values()):
+                return {"ok": False, "error": "단축키는 영문자나 숫자 한 글자로 정해 주세요.", **self.settings()}
+            if len(set(merged.values())) != len(merged):
+                return {"ok": False, "error": "같은 글쇠를 두 곳에 쓸 수 없습니다.", **self.settings()}
+            for k, v in new.items():
+                self.store.set(f"hk_{k}", v)
+            if self.apply_hotkeys:
+                self.hotkeys = self.apply_hotkeys()
+                missing = [n for k, _, n in self.HOTKEYS if not any(n in h for h in self.hotkeys)]
+                if missing:
+                    return {"ok": False, "error": f"다른 프로그램이 쓰고 있어 등록하지 못했습니다: {', '.join(missing)}", **self.settings()}
         if "closeToTray" in b:
             self.store.set("close_to_tray", "1" if b["closeToTray"] else "0")
         if "autostart" in b and not winapi.set_autostart(bool(b["autostart"])):
@@ -66,7 +100,33 @@ class App:
         return {"ok": True, **self.settings()}
 
     def out_dir(self) -> Path:
-        return Path(self.store.get("out_dir") or default_out_dir())
+        return Path(self.store.get("out_dir") or self.policy.get("outDir") or default_out_dir())
+
+    def hotkey_letters(self) -> dict:
+        return {k: (self.store.get(f"hk_{k}") or d) for k, d, _ in self.HOTKEYS}
+
+    def history(self) -> list[str]:
+        try:
+            v = json.loads(self.store.get("history") or "[]")
+            return [x for x in v if isinstance(x, str)][:8]
+        except ValueError:
+            return []
+
+    def remember(self, query: str):
+        q = query.strip()
+        if 2 <= len(q) <= 80:
+            self.store.set("history", json.dumps(([q] + [x for x in self.history() if x != q])[:8], ensure_ascii=False))
+
+    def export_notes(self) -> dict:
+        notes = [n for n in self.store.all_notes() if (n["title"] or n["body"]).strip()]
+        if not notes:
+            return {"ok": False, "error": "내보낼 메모가 없습니다."}
+        folder = unique_path(self.out_dir() / "메모", f"메모 {time.strftime('%Y-%m-%d %H%M%S')}")
+        folder.mkdir(parents=True)
+        for n in notes:
+            title = n["title"].strip() or n["body"].strip().splitlines()[0][:40]
+            unique_path(folder, safe_name(title, "메모") + ".txt").write_text(f"{n['title']}\n\n{n['body']}" if n["title"] else n["body"], encoding="utf-8-sig")
+        return {"ok": True, "folder": str(folder), "count": len(notes)}
 
     def start_background(self):
         self.auto.start()
@@ -77,7 +137,7 @@ class App:
             "stats": self.store.stats(), "index": dict(self.indexer.status), "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
             "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
-            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None,
+            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled),
             "video": dict(self.video.state), "dupes": {k: self.cleaner.state[k] for k in ("running", "done", "total")},
         }
 
@@ -260,7 +320,16 @@ def make_handler(app: App):
                     return self._send(200, data, "image/png") if data else self._json({"error": "not found"}, 404)
                 if u.path == "/api/search":
                     kind = (q.get("kind") or [""])[0] or None
-                    return self._json(app.searcher.search((q.get("q") or [""])[0][:300], kind))
+                    res = app.searcher.search(one("q")[:300], kind, since=_num(one("since")))
+                    if res["files"]:
+                        app.remember(one("q"))
+                    return self._json(res)
+                if u.path == "/api/notices":
+                    cands = [Path(getattr(sys, "_MEIPASS", "")) / "THIRD_PARTY_NOTICES.txt", Path(__file__).parents[1] / "THIRD_PARTY_NOTICES.txt"]
+                    f = next((c for c in cands if c.is_file()), None)
+                    return self._json({"text": f.read_text(encoding="utf-8") if f else "목록 파일을 찾지 못했습니다."})
+                if u.path == "/api/history":
+                    return self._json({"items": app.history()})
                 if u.path == "/api/recent":
                     rows = app.store.q("SELECT id, path, name, kind, mtime FROM files WHERE status = 'ok' ORDER BY mtime DESC LIMIT 9")
                     return self._json({"files": [dict(r) for r in rows]})
@@ -322,6 +391,13 @@ def make_handler(app: App):
                 return self._json(app.capture.shot(mode, _num(b.get("delay"))))
             if u.path == "/api/capture/ocr":
                 return self._json(app.capture.ocr(str(b.get("name") or "")))
+            if u.path.startswith("/api/video/") and "video" in app.disabled:
+                return self._json({"ok": False, "error": "이 설치본에서는 쓸 수 없는 기능입니다."}, 403)
+            if u.path == "/api/history/clear":
+                app.store.set("history", "[]")
+                return self._json({"ok": True})
+            if u.path == "/api/notes/export":
+                return self._json(app.export_notes())
             if u.path == "/api/video/start":
                 return self._json(app.video.start(str(b.get("url") or ""), str(b.get("quality") or "best")))
             if u.path == "/api/video/cancel":

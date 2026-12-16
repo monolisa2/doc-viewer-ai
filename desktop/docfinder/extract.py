@@ -32,6 +32,7 @@ MAX_INNER = 200 * 1024 * 1024  # 압축을 푼 내부 파일 하나의 상한(�
 TYPES = {
     ".pdf": "pdf", ".hwp": "hwp", ".hwpx": "hwpx", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx",
     ".txt": "txt", ".md": "txt", ".csv": "txt", ".log": "txt",
+    ".doc": "doc", ".xls": "xls", ".ppt": "ppt", ".eml": "mail", ".msg": "mail", ".html": "html", ".htm": "html",
 }
 
 
@@ -320,7 +321,192 @@ def read_txt(data: bytes) -> list[Part]:
     return [Part(data.decode("utf-8", errors="replace"))]
 
 
+# ---------------------------------------------------------------- 예전 오피스(DOC·XLS·PPT)
+def _ole(data: bytes, what: str):
+    import io
+
+    import olefile
+    if not olefile.isOleFile(io.BytesIO(data)):
+        raise ReadError(f"{what} 파일이 아니거나 손상되었습니다.")
+    try:
+        return olefile.OleFileIO(io.BytesIO(data))
+    except Exception:
+        raise ReadError(f"{what} 파일이 손상되어 열 수 없습니다.") from None
+
+
+def read_doc(data: bytes) -> list[Part]:
+    """워드 97~2003. 글 조각표(piece table)를 따라 본문 글자만 모은다."""
+    import struct
+    ole = _ole(data, "워드(DOC)")
+    try:
+        if not ole.exists("WordDocument"):
+            raise ReadError("워드(DOC) 문서가 아닙니다.")
+        wd = ole.openstream("WordDocument").read(MAX_INNER)
+        flags = struct.unpack_from("<H", wd, 0x0A)[0]
+        if flags & 0x0100:
+            raise ReadError("암호가 걸린 문서는 읽을 수 없습니다.")
+        tname = "1Table" if flags & 0x0200 else "0Table"
+        if not ole.exists(tname):
+            raise ReadError("워드(DOC) 문서가 손상되었습니다.")
+        table = ole.openstream(tname).read(MAX_INNER)
+        fc_clx, lcb_clx = struct.unpack_from("<II", wd, 0x01A2)
+        clx = table[fc_clx:fc_clx + lcb_clx]
+        i = 0
+        while i < len(clx) and clx[i] == 1:  # 꾸밈 정보는 건너뛴다
+            i += 3 + struct.unpack_from("<H", clx, i + 1)[0]
+        if i >= len(clx) or clx[i] != 2:
+            raise ReadError("워드(DOC) 문서의 글 위치를 찾지 못했습니다.")
+        lcb = struct.unpack_from("<I", clx, i + 1)[0]
+        plc = clx[i + 5:i + 5 + lcb]
+        n = (len(plc) - 4) // 12
+        cps = struct.unpack_from(f"<{n + 1}I", plc, 0)
+        out = []
+        for k in range(n):
+            fc = struct.unpack_from("<I", plc, 4 * (n + 1) + 8 * k + 2)[0]
+            count = cps[k + 1] - cps[k]
+            if fc & 0x40000000:
+                start = (fc & 0x3FFFFFFF) // 2
+                out.append(wd[start:start + count].decode("cp1252", "replace"))
+            else:
+                out.append(wd[fc:fc + count * 2].decode("utf-16-le", "replace"))
+        text = "".join(out)
+    except (struct.error, IndexError):
+        raise ReadError("워드(DOC) 문서가 손상되었습니다.") from None
+    finally:
+        ole.close()
+    text = re.sub(r"\x13[^\x14\x15]*\x14", "", text)          # 필드 명령(쪽 번호·링크 주소)은 빼고 결과만
+    text = re.sub(r"\x13[^\x15]*\x15", "", text)
+    text = text.replace("\x07", " | ").replace("\r", "\n").replace("\x0b", "\n").replace("\x0c", "\n")
+    text = re.sub(r"[\x00-\x08\x0e-\x1f]", "", text)
+    return [Part(text, None)]
+
+
+def read_xls(data: bytes) -> list[Part]:
+    import xlrd
+    try:
+        book = xlrd.open_workbook(file_contents=data, on_demand=True)
+    except xlrd.biffh.XLRDError as e:
+        if "encrypt" in str(e).lower() or "password" in str(e).lower():
+            raise ReadError("암호가 걸린 문서는 읽을 수 없습니다.") from None
+        raise ReadError("엑셀(XLS) 파일이 아니거나 손상되었습니다.") from None
+    except Exception:
+        raise ReadError("엑셀(XLS) 파일이 손상되어 열 수 없습니다.") from None
+    out = []
+    for sh in book.sheets():
+        rows = []
+        for r in range(min(sh.nrows, 50_000)):
+            cells = []
+            for c in sh.row(r):
+                v = c.value
+                if c.ctype == 2 and float(v).is_integer():
+                    v = int(v)
+                elif c.ctype == 3:
+                    try:
+                        d = xlrd.xldate_as_datetime(v, book.datemode)
+                        v = d.strftime("%Y-%m-%d") if d.hour == d.minute == d.second == 0 else d.strftime("%Y-%m-%d %H:%M")
+                    except Exception:
+                        pass
+                v = str(v).strip()
+                if v:
+                    cells.append(v)
+            if cells:
+                rows.append(" | ".join(cells))
+        if rows:
+            out.append(Part("\n".join(rows), f"{sh.name} 시트"))
+    return out
+
+
+def read_ppt(data: bytes) -> list[Part]:
+    """파워포인트 97~2003. 기록(record)을 차례로 훑어 글자 기록만 모은다."""
+    import struct
+    ole = _ole(data, "파워포인트(PPT)")
+    try:
+        if not ole.exists("PowerPoint Document"):
+            raise ReadError("파워포인트(PPT) 문서가 아닙니다.")
+        doc = ole.openstream("PowerPoint Document").read(MAX_INNER)
+    finally:
+        ole.close()
+    slides: dict[int, list[str]] = {}
+    state = {"list": 0, "slide": 0}
+
+    def walk(a: int, b: int, where: str | None, depth: int = 0):
+        while a + 8 <= b and depth < 32:
+            ver, typ, ln = struct.unpack_from("<HHI", doc, a)
+            body, end = a + 8, min(b, a + 8 + ln)
+            if typ == 1011 and where == "list":       # 슬라이드 목록에서 다음 슬라이드로
+                state["list"] += 1
+            elif typ in (4000, 4008) and where:
+                t = doc[body:end].decode("utf-16-le" if typ == 4000 else "latin-1", "replace").replace("\r", "\n").replace("\x0b", "\n").strip()
+                key = state["list"] if where == "list" else state["slide"]
+                if t and t not in slides.setdefault(key, []):
+                    slides[key].append(t)
+            elif ver & 0xF == 0xF:
+                if typ == 1006:
+                    state["slide"] += 1
+                    walk(body, end, "slide", depth + 1)
+                elif typ == 4080:
+                    walk(body, end, "list", depth + 1)
+                elif typ in (1016, 1008):               # 바탕(마스터)·메모 쪽은 뺀다
+                    pass
+                else:
+                    walk(body, end, where, depth + 1)
+            a = end if end > a else b
+
+    try:
+        walk(0, len(doc), None)
+    except struct.error:
+        raise ReadError("파워포인트(PPT) 문서가 손상되었습니다.") from None
+    return [Part("\n".join(v), f"{k}번 슬라이드" if k else None) for k, v in sorted(slides.items()) if v]
+
+
+# ---------------------------------------------------------------- 메일(EML·MSG), 웹 문서(HTML)
+def _html_text(html: str) -> str:
+    import html as _h
+    html = re.sub(r"(?is)<(script|style|head)\b.*?</\1>", " ", html)
+    html = re.sub(r"(?i)<(br|/p|/div|/tr|/li|/h[1-6])\b[^>]*>", "\n", html)
+    return _h.unescape(re.sub(r"<[^>]+>", " ", html))
+
+
+def read_html(data: bytes) -> list[Part]:
+    return [Part(_html_text(read_txt(data)[0].text), None)]
+
+
+def read_mail(data: bytes) -> list[Part]:
+    if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":       # 아웃룩 MSG
+        ole = _ole(data, "메일(MSG)")
+        try:
+            def prop(tag: str) -> str:
+                for suffix, enc in (("001F", "utf-16-le"), ("001E", "cp949")):
+                    name = f"__substg1.0_{tag}{suffix}"
+                    if ole.exists(name):
+                        return ole.openstream(name).read(MAX_INNER).decode(enc, "replace").strip("\x00")
+                return ""
+            subject, sender, to, body = prop("0037"), prop("0C1A"), prop("0E04"), prop("1000")
+            if not body and ole.exists("__substg1.0_10130102"):
+                body = _html_text(ole.openstream("__substg1.0_10130102").read(MAX_INNER).decode("utf-8", "replace"))
+        finally:
+            ole.close()
+    else:
+        import email
+        from email import policy
+        try:
+            msg = email.message_from_bytes(data, policy=policy.default)
+        except Exception:
+            raise ReadError("메일 파일을 읽을 수 없습니다.") from None
+        subject, sender, to = str(msg.get("subject") or ""), str(msg.get("from") or ""), str(msg.get("to") or "")
+        part = msg.get_body(preferencelist=("plain", "html"))
+        try:
+            body = part.get_content() if part else ""
+        except Exception:
+            body = ""
+        if part and part.get_content_type() == "text/html":
+            body = _html_text(body)
+    head = "\n".join(x for x in (f"제목: {subject}" if subject else "", f"보낸 사람: {sender}" if sender else "", f"받는 사람: {to}" if to else "") if x)
+    return [Part(f"{head}\n\n{body}", None)]
+
+
 READERS = {
     "pdf": read_pdf, "docx": read_docx, "xlsx": read_xlsx, "pptx": read_pptx,
     "hwpx": read_hwpx, "hwp": read_hwp, "txt": read_txt,
+    "doc": read_doc, "xls": read_xls, "ppt": read_ppt, "mail": read_mail, "html": read_html,
 }

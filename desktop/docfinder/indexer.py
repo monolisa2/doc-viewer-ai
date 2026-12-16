@@ -11,7 +11,8 @@ from pathlib import Path
 import numpy as np
 
 from .embed import Embedder
-from .extract import ReadError, file_type, read
+from . import winapi
+from .extract import Part, ReadError, file_type, read
 from .store import Store
 
 MAX_FILE = 100 * 1024 * 1024
@@ -51,6 +52,38 @@ def chunk_text(text: str, size: int = CHUNK, overlap: int = OVERLAP) -> list[str
     return out
 
 
+OCR_MAX_PAGES = 60   # 스캔 문서 하나에서 글자를 읽을 쪽 수 한도
+
+
+def ocr_pdf(path: Path) -> list[Part]:
+    """글자가 없는(스캔한) PDF: 쪽을 그림으로 그려 Windows 글자 인식으로 읽는다."""
+    import shutil
+    import tempfile
+
+    import pypdfium2 as pdfium
+    tmp = Path(tempfile.mkdtemp(prefix="moa-scan-"))
+    try:
+        doc = pdfium.PdfDocument(str(path))
+        images = []
+        for i in range(min(len(doc), OCR_MAX_PAGES)):
+            page = doc[i]
+            w, h = page.get_size()
+            img = page.render(scale=min(2.2, 2600 / max(w, h, 1))).to_pil()
+            out = tmp / f"{i:04d}.png"
+            img.save(out, "PNG", compress_level=1)
+            images.append(out)
+            page.close()
+        doc.close()
+        r = winapi.ocr_many(images)
+        if not r.get("ok"):
+            return []
+        return [Part(t, f"{i + 1}쪽") for i, t in enumerate(r["texts"]) if t.strip()]
+    except Exception:
+        return []
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Indexer:
     def __init__(self, store: Store, embedder: Embedder | None):
         self.store = store
@@ -81,6 +114,10 @@ class Indexer:
             self.stop_flag.clear()
             st = self.status
             st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0)
+            if winapi.WIN and self.store.get("ocr_scans", "1") == "1" and self.store.get("ocr_pass") != "1":
+                # 글자 읽기가 생기기 전에 '글자 없음'으로 적어 둔 스캔 문서를 한 번 다시 읽는다.
+                self.store.delete_files([r["id"] for r in self.store.q("SELECT id FROM files WHERE status = 'error' AND error LIKE '%글자가 없는%'")])
+                self.store.set("ocr_pass", "1")
             known = self.store.known()
             seen: set[str] = set()
             todo: list[tuple[Path, int, float]] = []
@@ -134,6 +171,12 @@ class Indexer:
             error = str(e)
         except Exception as e:  # 파일 하나 때문에 전체가 멈추지 않게
             error = f"읽는 중 오류: {type(e).__name__}"
+        if not chunks and kind == "pdf" and "글자가 없는" in (error or "") and winapi.WIN and self.store.get("ocr_scans", "1") == "1":
+            for part in ocr_pdf(p):
+                for c in chunk_text(part.text):
+                    chunks.append((f"{part.where} · 스캔", c, None))
+            if chunks:
+                error = None
         if chunks and self.embedder:
             vecs = self.embedder.encode([f"{p.stem}\n{c[1]}" for c in chunks])
             chunks = [(loc, text, v.astype(np.float16).tobytes()) for (loc, text, _), v in zip(chunks, vecs)]

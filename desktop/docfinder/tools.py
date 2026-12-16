@@ -229,6 +229,8 @@ class Capture:
         self.pending = None            # 영역 선택을 기다리는 화면
         self.pending_mode = "region"
         self.wheel = winapi.wheel      # 테스트에서 바꿔 끼운다
+        self.after = lambda: "edit"    # 찍은 뒤: "edit"=창을 띄워 꾸미기, "clip"=클립보드에만(창이 숨어 있었으면 그대로)
+        self._was_visible = True
         self._rec_proc = None
         self.version = 0
         self.rec = {"running": False, "saving": False, "left": 0, "error": None}
@@ -242,12 +244,17 @@ class Capture:
 
     def _hide(self):
         if self.ui:
+            self._was_visible = getattr(self.ui, "visible", True)
             self.ui.hide()
             time.sleep(0.35)  # 창이 사라질 시간
 
-    def _show(self):
-        if self.ui:
+    def _show(self, note: str | None = None):
+        if not self.ui:
+            return
+        if self._was_visible or self.after() == "edit":
             self.ui.show()
+        elif note and hasattr(self.ui, "notify"):
+            self.ui.notify(note)
 
     def _store(self, img, prefix: str = "캡처") -> dict:
         p = unique_path(self.dir, f"{prefix} {stamp()}.png")
@@ -290,7 +297,7 @@ class Capture:
                     self.pending = None  # 선택 창을 못 띄우면 전체를 저장하고 화면에서 자르게 한다
             item = self._store(img)
             copied = clipboard_image(img) if mode != "region" else False
-            self._show()
+            self._show("찍어서 클립보드에 넣었어요." if copied else "찍어서 저장했어요.")
             return {"ok": True, "item": item, "crop": mode == "region", "copied": copied}
         finally:
             self.lock.release()
@@ -325,7 +332,7 @@ class Capture:
                 try:
                     self.ui.close_overlay()
                 finally:
-                    self.ui.show()
+                    self._show("찍어서 클립보드에 넣었어요." if out.get("copied") else ("찍어서 저장했어요." if out.get("ok") else None))
             self.version += 1
         return out
 
