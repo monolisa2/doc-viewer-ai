@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import styles from "./RelatedDocs.module.css";
 
 type Related = { id: string; filename: string; fileType: string; summary: string | null; similarity: number };
 
@@ -25,12 +26,12 @@ export default function RelatedDocs({ documentId }: { documentId: string }) {
       {items === null ? <p className="muted">찾는 중…</p> : items.length === 0 ? (
         <p className="muted" data-testid="related-empty">내용이 비슷한 다른 문서가 아직 없습니다.</p>
       ) : (
-        <ul className="related-list">
+        <ul className={styles.list}>
           {items.map((r) => (
             <li key={r.id} data-testid="related-item">
               <span className={`badge type-${r.fileType}`}>{r.fileType.toUpperCase()}</span>{" "}
               <Link href={`/docs/${r.id}`}>{r.filename}</Link>
-              {r.summary && <div className="muted related-summary">{r.summary}</div>}
+              {r.summary && <div className={`muted ${styles.summary}`}>{r.summary}</div>}
             </li>
           ))}
         </ul>
