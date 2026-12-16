@@ -112,13 +112,14 @@ OCR_PS = r'''
 param([string]$Path)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$rt = [System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
+$ext = $rt.GetType('System.WindowsRuntimeExtensions')
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.RandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
-$asTask = ([System.WindowsRuntimeExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$asTask = ($ext.GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($Path)) ([Windows.Storage.StorageFile])
 $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
@@ -156,8 +157,11 @@ def ocr(image_path: Path) -> dict:
             img.save(src, "PNG")
         script = tmp / "ocr.ps1"
         script.write_text(OCR_PS, encoding="utf-8-sig")
-        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Path", str(src)],
-                           capture_output=True, timeout=60, creationflags=NO_WINDOW)
+        # 예전 Windows PowerShell(5.1)이어야 한다. 새 PowerShell(7)에서 물려받은 모듈 경로는 지운다.
+        exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+        r = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Path", str(src)],
+                           capture_output=True, timeout=60, creationflags=NO_WINDOW, env=env)
         out = r.stdout.decode("utf-8", "replace").replace("\r", "")
         if "__NOENGINE__" in out:
             return {"ok": False, "error": "Windows 에 글자 인식 언어가 없습니다. 설정 → 시간 및 언어 → 언어에서 한국어의 ‘광학 문자 인식’을 설치해 주세요."}
