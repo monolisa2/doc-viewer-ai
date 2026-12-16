@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ROUTES, TYPE_LABEL, type TargetType } from "@/lib/convert";
+import { ROUTES, type TargetType } from "@/lib/convert";
 import type { FileType } from "@/lib/filetype";
 
 type Conv = {
@@ -10,6 +10,7 @@ type Conv = {
 type Pick = { key: number; file: File; type: FileType | null; target: TargetType | null; progress: number; state: "ready" | "uploading" | "error"; error?: string };
 
 const ACCEPT = ".pdf,.docx,.xlsx,.hwp,.hwpx";
+const BUTTON: Record<string, string> = { pdf: "PDF", docx: "워드", hwp: "한글(HWP)", hwpx: "한글(HWPX)" };
 const SHORT: Record<string, string> = { pdf: "PDF", docx: "워드", xlsx: "엑셀", hwp: "HWP", hwpx: "HWPX" };
 const STATUS: Record<string, string> = { queued: "대기 중", processing: "변환 중", ready: "완료", failed: "실패" };
 
@@ -109,23 +110,17 @@ export default function ConvertClient() {
     <main className="container convert">
       <div className="page-head">
         <div>
-          <h1>워드·PDF·한글 파일 변환</h1>
-          <p className="muted convert-sub">로그인 없이 바로 쓸 수 있습니다. 파일을 올리고 바꿀 형식을 고르세요.</p>
+          <h1>워드·PDF·한글 파일 바꾸기</h1>
+          <p className="muted convert-sub">회원가입이나 로그인 없이 바로 쓸 수 있어요.</p>
         </div>
-        {left && <span className="muted" data-testid="conv-usage">오늘 남은 변환 {left.remaining}/{left.limit}건</span>}
+        {left && <span className="muted" data-testid="conv-usage">오늘 {left.remaining}건 더 바꿀 수 있어요</span>}
       </div>
 
-      <div className="route-map" aria-label="바꿀 수 있는 형식">
-        {(Object.keys(ROUTES) as FileType[]).map((from) => (
-          <div key={from} className="route-card">
-            <span className={`badge type-${from}`}>{SHORT[from]}</span>
-            <span className="arrow" aria-hidden>→</span>
-            <span className="route-targets">
-              {ROUTES[from].map((r) => <span key={r.target} className={`badge type-${r.target}`}>{SHORT[r.target]}</span>)}
-            </span>
-          </div>
-        ))}
-      </div>
+      <ol className="steps" aria-label="사용 방법">
+        <li><b>1</b><span>아래 상자에 파일을 끌어다 놓거나, 상자를 눌러 파일을 고릅니다.</span></li>
+        <li><b>2</b><span>파일마다 어떤 형식으로 바꿀지 고르고 <em>변환하기</em>를 누릅니다.</span></li>
+        <li><b>3</b><span>몇 초 뒤 아래 목록에 나오는 <em>내려받기</em>를 누르면 끝.</span></li>
+      </ol>
 
       <div
         className={`dropzone${over ? " over" : ""}`}
@@ -137,8 +132,8 @@ export default function ConvertClient() {
         role="button" tabIndex={0}
       >
         <div className="dropzone-icon" aria-hidden>⇄</div>
-        <strong>바꿀 파일을 끌어다 놓거나 눌러서 선택하세요</strong>
-        <div className="muted">PDF, 워드, 엑셀, 한글(HWP·HWPX) · 파일당 50MB · 여러 개 가능</div>
+        <strong>여기에 파일을 끌어다 놓거나, 눌러서 고르세요</strong>
+        <div className="muted">워드·한글·PDF·엑셀 파일 · 한 파일 50MB까지 · 여러 개를 한 번에 올려도 돼요</div>
         <input ref={inputRef} type="file" accept={ACCEPT} multiple hidden data-testid="convert-input"
           onChange={(e) => { if (e.target.files) add(e.target.files); e.target.value = ""; }} />
       </div>
@@ -160,7 +155,7 @@ export default function ConvertClient() {
                       <button key={r.target} type="button" role="radio" aria-checked={p.target === r.target}
                         className={p.target === r.target ? "on" : ""} disabled={p.state === "uploading"}
                         onClick={() => patch(p.key, { target: r.target })} data-testid={`target-${r.target}`}>
-                        {TYPE_LABEL[r.target]}
+                        {BUTTON[r.target]}
                       </button>
                     ))}
                   </div>
@@ -183,6 +178,24 @@ export default function ConvertClient() {
           </div>
         </section>
       )}
+
+      <section className="card guide" data-testid="convert-guide">
+        <h2>이렇게 바꿀 수 있어요</h2>
+        <ul>
+          <li><span className="badge type-docx">워드</span> → PDF, 한글</li>
+          <li><span className="badge type-hwp">한글</span> → PDF, 워드</li>
+          <li><span className="badge type-pdf">PDF</span> → 워드, 한글</li>
+          <li><span className="badge type-xlsx">엑셀</span> → PDF</li>
+        </ul>
+        <p className="muted">
+          한글 파일은 두 가지가 있어요. <b>HWP</b>는 흔히 쓰는 한글 파일이고, <b>HWPX</b>는 한글 2014부터 쓰는 새 형식입니다.
+          어느 쪽인지 잘 모르겠으면 <b>HWP</b>를 고르세요. HWP와 HWPX끼리도 서로 바꿀 수 있습니다.
+        </p>
+        <p className="muted">
+          PDF를 워드·한글로 바꾸거나 워드↔한글로 바꾸면, 모양은 원본과 비슷하지만 글이 상자 단위로 나뉘어 고치기는 불편할 수 있어요.
+          스캔한 PDF(사진처럼 찍힌 문서)는 글자를 읽지 못해 그림으로만 옮겨집니다.
+        </p>
+      </section>
 
       <h2 className="section-title">최근 변환</h2>
       <p className="muted" style={{ marginTop: -6 }}>변환한 파일은 24시간 동안 내려받을 수 있고, 그 뒤 자동으로 지워집니다.{guest && " 로그인하지 않았으므로 기록은 이 브라우저에서만 보입니다."}</p>
