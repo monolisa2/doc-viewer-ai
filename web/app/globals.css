@@ -282,3 +282,7 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
   .conv-err { grid-column: 1; }
   .conv-actions-r { justify-content: flex-end; }
 }
+
+/* 로그인 없이 쓰는 첫 화면 */
+.convert-sub { margin: 4px 0 0; font-size: 15px; }
+.header .login-link { margin-left: auto; }
