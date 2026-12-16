@@ -114,6 +114,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Storage.Streams.RandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
 $null = [Windows.Globalization.Language, Windows.Globalization, ContentType = WindowsRuntime]
@@ -161,7 +162,7 @@ def ocr(image_path: Path) -> dict:
         if "__NOENGINE__" in out:
             return {"ok": False, "error": "Windows 에 글자 인식 언어가 없습니다. 설정 → 시간 및 언어 → 언어에서 한국어의 ‘광학 문자 인식’을 설치해 주세요."}
         if r.returncode != 0 or "__LANG__" not in out:
-            return {"ok": False, "error": "글자를 읽지 못했습니다."}
+            return {"ok": False, "error": "글자를 읽지 못했습니다.", "detail": (r.stderr.decode("utf-8", "replace") + out)[-600:]}
         head, _, body = out.partition("__LANG__")
         lang, _, text = body.partition("\n")
         return {"ok": True, "text": text.strip(), "lang": lang.strip()}
