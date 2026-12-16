@@ -72,7 +72,8 @@
     const [info, pv] = await Promise.all([api(`/api/doc/info?id=${f.id}`), api(`/api/preview?id=${f.id}`)]);
     if (mine !== doc.seq) return;
     if (!info.ok) { pagesBox.innerHTML = `<div class="no-result"><strong>문서를 열지 못했어요</strong>${esc(info.error || "")}</div>`; return; }
-    doc.info = info;
+    doc.info = info; f = doc.f = { ...f, ...info.file };
+    $("docKind").className = `badge k-${f.kind}`; $("docKind").textContent = KIND[f.kind] || f.kind; $("docName").title = f.path;
     const parts = pv.parts || [];
     let target = null;
     if (info.view === "pdf") {

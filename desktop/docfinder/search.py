@@ -201,7 +201,7 @@ class Searcher:
                 scores[r["id"]] = scores.get(r["id"], 0) + (1 + math.log(max(tf, 1))) * idf
         return scores
 
-    def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0) -> dict:
+    def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0, chunks: int = 0) -> dict:
         t0 = time.time()
         kinds = KIND_GROUPS.get(kind or "") or ({kind} if kind else None)
         query = query.strip()
@@ -271,7 +271,10 @@ class Searcher:
             f["fav"] = f["path"] in favs
 
         summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
-        return self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)
+        res = self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)
+        if chunks:      # AI 에게 줄 조각: 글 전체와 위치
+            res["chunks"] = [{"file_id": h.file_id, "name": meta[h.chunk_id]["name"], "loc": meta[h.chunk_id]["loc"], "text": meta[h.chunk_id]["text"]} for h in hits[:chunks]]
+        return res
 
     def _summary(self, query, qv, terms, hits, meta) -> list[dict]:
         """상위 조각의 문장 중 질문과 가장 가까운 문장을 골라 출처와 함께 돌려준다(뽑아 요약)."""

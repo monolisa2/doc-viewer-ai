@@ -58,6 +58,7 @@
   });
   $("modes").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.mode === "ai") { const t = $("q").value.trim(); show("ai"); return window.Moa.askAi?.(t); }   // 적어 둔 말을 그대로 AI에게
     state.mode = b.dataset.mode;
     $("modes").querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
     $("kinds").hidden = state.mode === "name";

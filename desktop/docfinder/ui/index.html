@@ -13,6 +13,7 @@
     <div class="logo"><span class="logo-mark" aria-hidden="true"></span><span>모<b>아</b></span></div>
     <nav>
       <button class="nav on" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</button>
+      <button class="nav" data-view="ai" data-testid="nav-ai"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-6l-4 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M12 8l.9 1.9 1.9.9-1.9.9L12 13.6l-.9-1.9-1.9-.9 1.9-.9z"/></svg>AI에게 묻기</button>
       <button class="nav" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M8.5 9h7M8.5 13h4"/></svg>메모</button>
       <button class="nav" data-view="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>도구</button>
       <div class="nav-sep"></div>
@@ -21,7 +22,7 @@
     </nav>
     <div class="rail-foot">
       <div class="index-state" id="indexState" data-testid="index-state"></div>
-      <div class="offline"><span class="dot"></span>이 PC 안에서만 동작</div>
+      <div class="offline" id="offlineNote"><span class="dot"></span><span>이 PC 안에서만 동작</span></div>
     </div>
   </aside>
 
@@ -39,6 +40,7 @@
         <div class="seg" id="modes" role="radiogroup" aria-label="찾는 방법">
           <button type="button" class="on" data-mode="content" role="radio" aria-checked="true">내용으로 찾기</button>
           <button type="button" data-mode="name" role="radio" aria-checked="false" data-testid="mode-name">이름으로 찾기</button>
+          <button type="button" data-mode="ai" role="radio" aria-checked="false" data-testid="mode-ai">✦ AI에게 묻기</button>
         </div>
         <div class="chips" id="kinds" role="radiogroup" aria-label="파일 종류"></div>
         <div class="examples" id="examples"></div>
@@ -89,6 +91,23 @@
         <p>고른 폴더 안의 한글·PDF·워드·엑셀·파워포인트 문서를 읽어 둡니다.<br>문서는 이 PC 밖으로 나가지 않아요.</p>
         <button class="btn primary big" id="onboardAdd">폴더 추가하기</button>
       </div>
+    </section>
+
+    <!-- AI에게 묻기 -->
+    <section class="view" id="view-ai" hidden data-testid="ai">
+      <div class="ai-top"><h1>AI에게 묻기</h1><span class="muted" id="aiWho"></span><span class="ed-gap"></span>
+        <select id="aiConvs" aria-label="지난 대화"></select><button class="btn" id="aiNew" data-testid="ai-new">새 대화</button></div>
+      <div class="ai-thread" id="aiThread" data-testid="ai-thread"></div>
+      <div class="ai-setup card" id="aiSetup" hidden>
+        <h2>AI를 연결하면 문서에 대해 물어볼 수 있어요</h2>
+        <p class="muted">“작년 계약서에서 해지 조항 찾아서 그 쪽만 PDF로 줘”처럼 말로 시킬 수 있습니다. 연결하지 않아도 찾기·문서 보기·변환은 모두 그대로 쓸 수 있어요.</p>
+        <button class="btn primary big" id="aiGoSet" data-testid="ai-go-set">설정에서 연결하기</button>
+      </div>
+      <form class="ai-form" id="aiForm">
+        <textarea id="aiText" rows="1" placeholder="문서에 대해 물어보거나, 할 일을 시켜 보세요" aria-label="질문" data-testid="ai-text"></textarea>
+        <button class="btn primary" type="submit" id="aiSend" data-testid="ai-send">보내기</button>
+      </form>
+      <p class="ai-fine muted">AI가 생성한 답변이며 틀릴 수 있습니다. 출처를 확인하세요.</p>
     </section>
 
     <!-- 도구 모음 -->
@@ -250,6 +269,15 @@
     <!-- 설정 -->
     <section class="view page" id="view-settings" hidden>
       <div class="page-head"><div><h1>설정</h1></div></div>
+      <div class="card set-ai" id="setAi" data-testid="set-ai">
+        <strong>AI 연결</strong><p class="muted">연결하면 ‘AI에게 묻기’를 쓸 수 있습니다. 연결하지 않아도 나머지 기능은 모두 동작합니다.</p>
+        <div class="set-ai-row"><label>사용할 AI<select id="aiProvider" data-testid="ai-provider"><option value="">쓰지 않음</option></select></label>
+          <label id="aiModelBox">모델 이름<input id="aiModel" autocomplete="off" spellcheck="false" data-testid="ai-model"></label>
+          <label id="aiBaseBox" hidden>Ollama 주소<input id="aiBase" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:11434/v1"></label></div>
+        <div class="set-ai-row" id="aiKeyBox"><label class="grow">API 키<input id="aiKey" type="password" autocomplete="off" spellcheck="false" data-testid="ai-key"></label></div>
+        <p class="notice" id="aiNotice" hidden></p>
+        <div class="set-ai-row"><button class="btn primary" id="aiSave" data-testid="ai-save">저장</button><button class="btn" id="aiTest" data-testid="ai-test">연결 시험</button><button class="btn danger" id="aiKeyClear" hidden>키 지우기</button><span class="muted" id="aiSetState" data-testid="ai-set-state"></span></div>
+      </div>
       <div class="card set-row"><div><strong>결과를 저장하는 폴더</strong><p class="muted" id="setOut"></p></div><button class="btn" id="setOutBtn">바꾸기</button></div>
       <div class="card set-row"><div><strong>글자 크기</strong><p class="muted">화면의 글자와 단추를 한꺼번에 키웁니다.</p></div>
         <div class="seg" id="setScale" role="radiogroup" aria-label="글자 크기"><button type="button" data-v="100">보통</button><button type="button" data-v="110">크게</button><button type="button" data-v="125">아주 크게</button></div></div>
@@ -261,7 +289,7 @@
       <div class="card set-row"><div><strong>그림 속 글자도 읽어 찾기</strong><p class="muted">폴더 안의 그림(PNG·JPG 등)에 적힌 글자를 읽어 둡니다. 캡처해 둔 화면, 찍어 둔 영수증·명함을 찾을 때 좋아요. 그림이 많으면 처음에 오래 걸립니다(한 장에 1초 안팎).</p></div><label class="switch"><input type="checkbox" id="setOcrImg"><span></span></label></div>
       <div class="card set-keys" id="setKeys"><strong>캡처 단축키</strong><p class="muted">Ctrl+Alt 와 함께 누를 글쇠 한 개씩(영문자·숫자). 다른 프로그램과 겹치면 바꿔 주세요.</p><div class="keys" id="keyList"></div><p class="error" id="keyError" hidden></p></div>
       <details class="card set-keys" id="noticesBox"><summary><strong>함께 들어 있는 프로그램과 사용 조건</strong></summary><pre id="noticesText" class="notices"></pre></details>
-      <p class="muted">문서 내용과 찾은 말은 이 PC 밖으로 나가지 않습니다. 사용 기록도 모으지 않습니다.</p>
+      <p class="muted">AI를 연결하지 않으면 문서 내용과 찾은 말은 이 PC 밖으로 나가지 않습니다. 사용 기록도 모으지 않습니다.</p>
       <p class="muted" id="setNote"></p>
       <div class="card note"><strong>쓰고 있는 공개 소프트웨어</strong><p class="muted">PDFium, pypdf, Pillow, ONNX Runtime, multilingual-e5-small, py7zr, yt-dlp, FFmpeg(별도 실행 파일, GPL), pywebview, pystray, 프리젠테이션 글꼴(OFL).</p></div>
     </section>
@@ -327,5 +355,6 @@
 <script src="app.js"></script>
 <script src="tools.js"></script>
 <script src="doc.js"></script>
+<script src="ai.js"></script>
 </body>
 </html>
