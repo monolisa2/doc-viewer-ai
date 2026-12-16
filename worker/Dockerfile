@@ -26,7 +26,7 @@ ENV EMBEDDING_MODEL=${EMBEDDING_MODEL}
 RUN python -c "import os; from fastembed import TextEmbedding; TextEmbedding(os.environ['EMBEDDING_MODEL'], cache_dir='/models')"
 
 COPY worker/app ./app
-COPY worker/hwp/extract.mjs ./hwp/extract.mjs
+COPY worker/hwp/extract.mjs worker/hwp/convert.mjs ./hwp/
 RUN useradd --create-home --uid 10001 app && mkdir -p /data/files /data/jobs && chown -R app /data
 USER app
 CMD ["python", "-m", "app.main"]

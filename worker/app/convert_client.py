@@ -21,7 +21,7 @@ class ConvertResult:
 
 def run_job(op: str, data: bytes, ext: str, timeout: int | None = None, *, params: dict | None = None,
             extra_files: dict[str, bytes] | None = None) -> ConvertResult:
-    """op: office_to_pdf | hwp_extract | extract. 입력 바이트를 작업 디렉터리에 두고 결과를 기다린다.
+    """op: office_to_pdf | hwp_extract | extract | convert(params={"target": ...}). 입력 바이트를 작업 디렉터리에 두고 결과를 기다린다.
     extract 는 params={"kind": ..., "pdf": <extra_files 의 이름>} 를 함께 보낸다."""
     timeout = timeout or config.CONVERT_TIMEOUT_SEC
     job_dir = Path(config.JOBS_DIR) / uuid.uuid4().hex
@@ -33,7 +33,8 @@ def run_job(op: str, data: bytes, ext: str, timeout: int | None = None, *, param
     tmp.write_text(json.dumps({**(params or {}), "op": op, "input": f"input.{ext}", "timeout": timeout}))
     tmp.rename(job_dir / "request.json")
 
-    deadline = time.monotonic() + timeout + 30  # 변환기 대기열 여유
+    # 형식 변환은 여러 단계(예: 한글 → PDF → 워드)를 거칠 수 있어 단계 수만큼 더 기다린다.
+    deadline = time.monotonic() + timeout * (3 if op == "convert" else 1) + 30  # 변환기 대기열 여유
     result_path = job_dir / "result.json"
     while time.monotonic() < deadline:
         if result_path.exists():
