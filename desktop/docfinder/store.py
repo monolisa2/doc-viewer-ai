@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS chunks (
   emb BLOB
 );
 CREATE INDEX IF NOT EXISTS chunks_file ON chunks(file_id);
+-- 이름으로 찾기: 고른 폴더 안의 모든 파일(문서가 아니어도)
+CREATE TABLE IF NOT EXISTS names (
+  path TEXT PRIMARY KEY, name TEXT NOT NULL, flat_name TEXT NOT NULL, ext TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', flat TEXT NOT NULL DEFAULT '',
+  pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(flat, content='chunks', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
   INSERT INTO chunks_fts(rowid, flat) VALUES (new.id, new.flat);
@@ -83,6 +91,8 @@ class Store:
             prefix = path.rstrip("\\/")
             ids = [r["id"] for r in self.q("SELECT id, path FROM files") if _under(r["path"], prefix)]
             self.delete_files(ids)
+            gone = [(r["path"],) for r in self.q("SELECT path FROM names") if _under(r["path"], prefix)]
+            self.conn.executemany("DELETE FROM names WHERE path = ?", gone)
 
     # ---- 설정
     def get(self, key: str, default: str | None = None) -> str | None:
@@ -134,10 +144,54 @@ class Store:
                 raise
             self.version += 1
 
+    # ---- 이름으로 찾기
+    def replace_names(self, rows: list[tuple[str, str, int, float]]):
+        """(경로, 이름, 크기, 고친 때) 목록으로 통째로 바꾼다."""
+        with self.lock:
+            self.conn.execute("BEGIN")
+            self.conn.execute("DELETE FROM names")
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO names(path, name, flat_name, ext, size, mtime) VALUES (?,?,?,?,?,?)",
+                [(p, n, flatten(n), (n.rsplit(".", 1)[1].lower() if "." in n else ""), sz, mt) for p, n, sz, mt in rows])
+            self.conn.execute("COMMIT")
+
+    def find_names(self, query: str, limit: int = 200) -> list[dict]:
+        terms = [flatten(t) for t in query.split() if t.strip()]
+        if not terms:
+            return []
+        where = " AND ".join("flat_name LIKE ? ESCAPE '\\'" for _ in terms)
+        args = ["%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for t in terms]
+        return [dict(r) for r in self.q(f"SELECT path, name, ext, size, mtime FROM names WHERE {where} ORDER BY mtime DESC LIMIT ?", args + [limit])]
+
+    # ---- 메모
+    def notes(self, query: str = "") -> list[dict]:
+        terms = [flatten(t) for t in query.split() if t.strip()]
+        where = " AND ".join("flat LIKE ?" for _ in terms) or "1"
+        rows = self.q(f"SELECT id, title, substr(body, 1, 140) AS head, pinned, updated FROM notes WHERE {where} ORDER BY pinned DESC, updated DESC LIMIT 500",
+                      [f"%{t}%" for t in terms])
+        return [dict(r) for r in rows]
+
+    def note(self, note_id: int) -> dict | None:
+        r = self.q("SELECT id, title, body, pinned, created, updated FROM notes WHERE id = ?", (note_id,))
+        return dict(r[0]) if r else None
+
+    def save_note(self, note_id: int | None, title: str, body: str, pinned: bool, now: float) -> int:
+        flat = flatten(title + body)
+        with self.lock:
+            if note_id and self.q("SELECT 1 FROM notes WHERE id = ?", (note_id,)):
+                self.x("UPDATE notes SET title=?, body=?, flat=?, pinned=?, updated=? WHERE id=?", (title, body, flat, int(pinned), now, note_id))
+                return note_id
+            return self.x("INSERT INTO notes(title, body, flat, pinned, created, updated) VALUES (?,?,?,?,?,?)",
+                          (title, body, flat, int(pinned), now, now)).lastrowid
+
+    def delete_note(self, note_id: int):
+        self.x("DELETE FROM notes WHERE id = ?", (note_id,))
+
     def stats(self) -> dict:
         r = self.q("SELECT count(*) AS n, sum(status='ok') AS ok, sum(status='error') AS err FROM files")[0]
         c = self.q("SELECT count(*) AS n FROM chunks")[0]
-        return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0}
+        n = self.q("SELECT count(*) AS n FROM names")[0]
+        return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "names": n["n"] or 0}
 
     def errors(self, limit: int = 200) -> list[dict]:
         return [dict(r) for r in self.q("SELECT path, name, error FROM files WHERE status = 'error' ORDER BY name LIMIT ?", (limit,))]

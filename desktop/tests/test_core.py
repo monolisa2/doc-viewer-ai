@@ -139,6 +139,6 @@ def test_server_requires_token_and_local_host(app):
         assert _get(url)[0] == 200
         assert _get(base + "/../store.py")[0] in (401, 404)
         # 색인에 없는 경로는 열어 주지 않는다
-        assert app.open_path("/etc/passwd", False) == {"ok": False, "error": "색인에 없는 파일입니다."}
+        assert app.open_path("/etc/passwd", False) == {"ok": False, "error": "열 수 없는 위치입니다."}
     finally:
         httpd.shutdown()
