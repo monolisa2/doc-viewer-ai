@@ -16,6 +16,9 @@ export default function ChatClient() {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // 좁은 화면에서는 대화 목록·문서 선택을 접어 두고 하나씩 펼친다(넓은 화면에서는 항상 보임).
+  const [panel, setPanel] = useState<"convs" | "docs" | null>(null);
+  const togglePanel = (p: "convs" | "docs") => setPanel((cur) => (cur === p ? null : p));
 
   const loadConvs = () => fetch("/api/conversations").then(async (r) => r.ok && setConvs((await r.json()).conversations));
   useEffect(() => {
@@ -29,6 +32,7 @@ export default function ChatClient() {
     setCurrent(null);
     setActive(null);
     setKey((k) => k + 1);
+    setPanel(null);
   }
 
   async function rename(c: Conv) {
@@ -53,9 +57,20 @@ export default function ChatClient() {
   return (
     <div className="chat-layout">
       <aside className="card chat-side">
-        <button className="btn-primary" style={{ width: "100%", justifyContent: "center" }} onClick={startNew}>＋ 새 대화</button>
-        <h3 className="side-title">대화</h3>
+        <div className="chat-side-bar">
+          <button className="btn-primary new-conv" onClick={startNew}>＋ 새 대화</button>
+          <button className={`side-toggle${panel === "convs" ? " on" : ""}`} aria-expanded={panel === "convs"}
+            data-testid="toggle-convs" onClick={() => togglePanel("convs")}>
+            지난 대화{convs ? ` ${convs.length}` : ""} <span aria-hidden>{panel === "convs" ? "▴" : "▾"}</span>
+          </button>
+          <button className={`side-toggle${panel === "docs" ? " on" : ""}`} aria-expanded={panel === "docs"}
+            data-testid="toggle-docs" onClick={() => togglePanel("docs")}>
+            {selected.length ? `문서 ${selected.length}건` : "문서 전체"} <span aria-hidden>{panel === "docs" ? "▴" : "▾"}</span>
+          </button>
+        </div>
         {error && <p className="error" style={{ fontSize: 13 }}>{error}</p>}
+        <div className={`side-section${panel === "convs" ? " open" : ""}`}>
+        <h3 className="side-title">대화</h3>
         <div className="conv-list" data-testid="conv-list">
           {convs === null && <span className="muted">불러오는 중…</span>}
           {convs?.map((c) => (
@@ -71,7 +86,7 @@ export default function ChatClient() {
                   }}
                 />
               ) : (
-                <button className="conv-title" title={c.title} onClick={() => { setCurrent(c.id); setActive(c.id); }}>
+                <button className="conv-title" title={c.title} onClick={() => { setCurrent(c.id); setActive(c.id); setPanel(null); }}>
                   <span className="conv-name">{c.title}</span>
                   <span className="conv-date">{new Date(c.createdAt).toLocaleDateString("ko-KR")}</span>
                 </button>
@@ -84,8 +99,10 @@ export default function ChatClient() {
               </div>
             </div>
           ))}
-          {convs?.length === 0 && <span className="muted">아직 대화가 없습니다.</span>}
+          {convs?.length === 0 && <span className="muted">아직 대화가 없습니다. 오른쪽(모바일은 아래) 입력란에 첫 질문을 적어 보세요.</span>}
         </div>
+        </div>
+        <div className={`side-section${panel === "docs" ? " open" : ""}`}>
         <h3 className="side-title">질문할 문서</h3>
         <p className="muted" style={{ margin: "0 0 6px", fontSize: 13 }}>고르지 않으면 내 문서 전체에서 찾습니다.</p>
         <div className="list">
@@ -102,6 +119,7 @@ export default function ChatClient() {
             </span>
           )}
         </div>
+        </div>
       </aside>
       <section className="card chat-main">
         <ChatPanel
@@ -112,7 +130,8 @@ export default function ChatClient() {
             if (!convs?.some((c) => c.id === id)) loadConvs();
             setActive(id);
           }}
-          placeholder={selected.length ? `선택한 문서 ${selected.length}건에 질문하세요` : "내 문서 전체에 질문하세요"}
+          placeholder={selected.length ? `선택한 문서 ${selected.length}건에 질문하세요`
+            : docs.length && !usable.length ? "문서가 준비되면 질문할 수 있습니다" : "내 문서 전체에 질문하세요"}
         />
       </section>
     </div>

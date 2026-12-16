@@ -45,8 +45,14 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
 
   return (
     <div className="viewer-layout">
+      {/* 좁은 화면 전용: 뷰어가 화면을 다 차지하므로 위에 제목과 요약·질문으로 가는 길을 둔다 */}
+      <div className="viewer-mtitle">
+        <Link href="/docs" aria-label="내 문서로">←</Link>
+        <b title={doc.filename}>{doc.filename}</b>
+        <a href="#doc-info">요약·질문 ↓</a>
+      </div>
       <section className="viewer-pane" aria-label="문서 뷰어">{viewer}</section>
-      <aside className="side-pane">
+      <aside className="side-pane" id="doc-info">
         <div className="card">
           <div style={{ marginBottom: 6 }}><Link href="/docs" className="muted">← 내 문서</Link></div>
           <h2>{doc.filename}</h2>

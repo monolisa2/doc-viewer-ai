@@ -75,7 +75,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
       </section>
       <p className="muted fineprint">
-        파일 변환은 이 서버 밖으로 파일을 보내지 않아요. AI 질문 기능은 답을 만들기 위해 올린 문서의 내용을 AI 회사(Anthropic Claude{env.embeddingProvider === "local" ? "" : " 등"})의 서버로 보냅니다.
+        파일 변환은 이 서버 밖으로 파일을 보내지 않아요.{" "}
+        {env.llmProvider === "mock"
+          ? "지금은 시험용 설정이라 AI 질문 기능도 문서 내용을 밖으로 보내지 않아요."
+          : `AI 질문 기능은 답을 만들기 위해 올린 문서의 내용을 AI 회사(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : " 등"})의 서버로 보냅니다.`}
         <br />
         <Link href="/privacy">개인정보 처리방침</Link> · <Link href="/terms">이용약관</Link>
       </p>
