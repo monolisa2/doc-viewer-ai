@@ -1,4 +1,8 @@
+import { env } from "@/lib/env";
+
 export const metadata = { title: "개인정보 처리방침" };
+// 공급자 이름이 실행 환경의 LLM_PROVIDER 를 따르도록 빌드 때 고정하지 않는다.
+export const dynamic = "force-dynamic";
 
 // 초안이다. 공개 전에 법률 전문가 검토를 받아 내용을 확정한다(README 참고).
 export default function Privacy() {
@@ -11,9 +15,17 @@ export default function Privacy() {
       <p>문서 보기, 문서 검색·요약·질의응답 제공, 하루 사용 한도 관리.</p>
       <h3>3. 외부 전송</h3>
       <p>
-        요약과 답변을 만들기 위해 문서에서 뽑은 텍스트 일부와 질문이 Anthropic의 Claude API로 전송됩니다.
-        외부 임베딩 API를 쓰도록 설정한 경우 문서 텍스트가 해당 제공사로도 전송됩니다.
+        {env.llmProvider === "mock"
+          ? "지금은 시험용 설정이라 문서와 질문을 외부 AI로 보내지 않습니다."
+          : `요약과 답변을 만들기 위해 문서에서 뽑은 텍스트 일부와 질문이 ${env.llmProviderLabel} API로 전송됩니다.`}
+        {" "}외부 임베딩 API를 쓰도록 설정한 경우 문서 텍스트가 해당 제공사로도 전송됩니다.
       </p>
+      {env.llmProvider === "gemini" && (
+        <p>
+          Gemini API 무료 등급을 쓰는 경우, Google 약관에 따라 전송된 내용이 Google의 서비스 개선에 쓰이고 검토자가 볼 수 있습니다.
+          회사 기밀이나 개인정보가 담긴 문서는 올리지 마세요(유료 등급에서는 이렇게 쓰이지 않습니다).
+        </p>
+      )}
       <h3>4. 보관과 삭제</h3>
       <p>
         문서를 삭제하면 원본 파일, PDF 변환본, 검색용 조각이 즉시 지워지고 대화 기록의 출처에서도 해당 문서 정보가 지워집니다.

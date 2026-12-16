@@ -3,6 +3,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import ChatPanel from "@/components/ChatPanel";
+import RelatedDocs from "@/components/RelatedDocs";
 import type { DocRow } from "@/lib/documents";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), { ssr: false });
@@ -44,8 +45,14 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
 
   return (
     <div className="viewer-layout">
+      {/* 좁은 화면 전용: 뷰어가 화면을 다 차지하므로 위에 제목과 요약·질문으로 가는 길을 둔다 */}
+      <div className="viewer-mtitle">
+        <Link href="/docs" aria-label="내 문서로">←</Link>
+        <b title={doc.filename}>{doc.filename}</b>
+        <a href="#doc-info">요약·질문 ↓</a>
+      </div>
       <section className="viewer-pane" aria-label="문서 뷰어">{viewer}</section>
-      <aside className="side-pane">
+      <aside className="side-pane" id="doc-info">
         <div className="card">
           <div style={{ marginBottom: 6 }}><Link href="/docs" className="muted">← 내 문서</Link></div>
           <h2>{doc.filename}</h2>
@@ -79,6 +86,7 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
             </div>
           )}
         </div>
+        {doc.status === "ready" && doc.searchable !== false && <RelatedDocs documentId={doc.id} />}
         {doc.status === "ready" && doc.searchable !== false && (
           <div className="card">
             <h3 style={{ fontSize: 15, marginTop: 0 }}>이 문서에 질문하기</h3>

@@ -1,0 +1,16 @@
+# 모아찾기(Windows 프로그램) 실행에 필요한 것
+pypdfium2>=4.30
+olefile>=0.47
+defusedxml>=0.7
+numpy>=1.26
+onnxruntime>=1.18
+tokenizers>=0.19,<1
+pywebview>=5.1 ; sys_platform == "win32"
+pillow>=10.3
+pypdf>=5.0
+cryptography>=42
+py7zr>=0.22
+yt-dlp>=2025.1
+imageio-ffmpeg>=0.5
+pystray>=0.19 ; sys_platform == "win32"
+soundcard>=0.4 ; sys_platform == "win32"

@@ -259,7 +259,7 @@ openssl rand -base64 32   # 출력값을 AUTH_SECRET= 에 넣는다
 ```
 
 - Google 로그인을 쓰려면 `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`
-  (Google Cloud 콘솔 → OAuth 클라이언트, 승인된 리디렉션 URI: `http://localhost:3000/api/auth/callback/google`)
+  (만드는 법: [docs/google-login.md](docs/google-login.md), 내 PC용 리디렉션 URI: `http://localhost:3000/api/auth/callback/google`)
 - Claude로 답변·요약하려면 `ANTHROPIC_API_KEY`
 - 결제 없이 Gemini 무료 등급으로 답변·요약하려면 `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`
 - 키 없이 먼저 돌려 보려면 `AUTH_DEV_LOGIN=1`(이메일만으로 로그인), `LLM_PROVIDER=mock`(추출식 대체 답변)
@@ -320,6 +320,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `node eval/isolation_test.mjs` | 다른 사용자의 문서·대화 조회·다운로드·삭제·재시도·질문이 모두 404, 다른 출처(CSRF) 요청 403, 탈퇴가 다른 사용자에 영향 없음 |
 | `node eval/convert_test.mjs` | 비회원으로 변환 13가지 조합을 실제로 돌려 결과가 진짜 그 형식인지·본문 글자가 남는지, 지원 안 하는 조합 400, 가짜 파일 415, 다른 비회원·회원 변환 404 |
 | `node eval/conversation_test.mjs` | 대화 이름 바꾸기·삭제, 마지막 답 다시 만들기(앞 메시지는 그대로) |
+| `node eval/related_test.mjs` | 관련 문서 추천: 사본이 1위, 주제가 같은 문서끼리 상위, 무관한 문서 제외, 남의 문서 없음·404 |
 | `node eval/deletion_test.mjs --docker` | 문서 삭제·회원 탈퇴(처리 중 탈퇴 포함) 뒤 API·DB 행·파일 볼륨에 데이터가 남지 않음 |
 | `cd worker && pytest -q tests` | 형식별 추출, 표 추출, 청킹, 압축 폭탄 차단 등 워커 단위 테스트 |
 
@@ -505,6 +506,19 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 `POST /api/chat`의 `{"conversationId", "regenerate": true}`(마지막 질문으로 다시 답하고 그 답만 바꿈, 질문 한도 1회 사용).
 모두 본인 대화가 아니면 404입니다. PDF 찾기는 공백을 무시하고, 쪽 안 위치는 글자 수 비율로 어림하므로 글꼴에 따라 강조가 몇 글자 어긋날 수 있습니다.
 
+## 관련 문서 추천
+
+문서 보기 화면의 요약 아래에 **관련 문서**(내용이 비슷한 내 문서 최대 5개)가 나옵니다. `GET /api/documents/:id/related`.
+
+- 방법: 문서마다 **조각 임베딩의 평균**을 문서 임베딩으로 저장하고(`documents.embedding`, 마이그레이션 `0003`이 기존 문서도 채움),
+  코사인 유사도 0.5 이상인 내 문서만 유사도 순으로 보여 줍니다. 추가 모델·LLM 호출이 없습니다.
+- SPEC은 "요약 임베딩"을 제안했지만, 샘플로 재 보니 요약은 모든 문서에 같은 회사 이름이 들어가 주제 구분이 약했습니다
+  (예산의 1위가 용역계약서, 사업계획서의 1위가 취업규칙). 조각 평균은 예산↔사업계획서 0.81이 1위, 예산↔취업규칙 0.39가 꼴찌였습니다.
+  요약이 없는 문서(요약 실패·mock)도 추천됩니다.
+- 확인: `node eval/related_test.mjs` 13/13 통과(사본 1위·유사도 1.0, 예산↔사업계획서 서로 1위, 회의록 → 예산·사업계획서, 무관한 취업규칙 제외,
+  검색 불가 문서 제외, 다른 사용자 문서 없음, 남의 문서·없는 ID 404, 비로그인 401). 요약 임베딩 방식이었다면 품질 항목 2개가 틀렸습니다.
+- 한계: 기준값 0.5는 샘플 6개로 정한 값입니다. 문서가 많아지면 실제 문서로 다시 맞춥니다.
+
 ## 회원 탈퇴
 
 상단 **설정** → **회원 탈퇴**에서 "탈퇴"를 입력하고 확인하면, 원본·PDF 변환본(파일 볼륨의 사용자 디렉터리 통째로),
@@ -556,6 +570,14 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 
 ## 서버 배포 (Caddy + HTTPS)
 
+**새 Ubuntu 서버라면 명령 한 줄로 끝납니다.** Docker 설치, `.env`(비밀값 자동 생성), HTTPS, 점검, 매일 백업까지 한 번에 합니다. 점검·백업·복원·업데이트는 [`docs/deploy.md`](docs/deploy.md)에 정리했습니다.
+
+```bash
+git clone https://github.com/monolisa2/doc-viewer-ai.git && cd doc-viewer-ai && sudo ./deploy/install.sh --domain docs.example.com --email admin@example.com
+```
+
+아래는 스크립트 없이 손으로 하는 방법입니다.
+
 준비: Ubuntu LTS 서버(4 vCPU, RAM 8GB, 디스크 50GB 이상), Docker, 서버 IP를 가리키는 도메인 A 레코드, 80·443 포트 개방.
 
 1. 저장소를 서버에 받고 `.env`를 만든다(`.env.example` 참고). 운영에서는 다음을 반드시 넣는다.
@@ -563,7 +585,8 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
    - `AUTH_SECRET`(새로 생성), `AUTH_GOOGLE_ID/SECRET`, `ANTHROPIC_API_KEY`, `LLM_PROVIDER=anthropic`
    - `POSTGRES_PASSWORD`를 긴 임의 값으로
    - `AUTH_DEV_LOGIN`은 비워 둔다(운영 설정이 어차피 `0`으로 덮어씀)
-2. Google Cloud 콘솔의 OAuth 클라이언트에 `https://docs.example.com/api/auth/callback/google`을 리디렉션 URI로 추가한다.
+2. Google 로그인: [docs/google-login.md](docs/google-login.md)를 따라 OAuth 클라이언트를 만들고(`bash deploy/google-oauth.sh show 도메인`이 넣을 값을 모두 보여 줌),
+   `bash deploy/google-oauth.sh save`로 `.env`에 넣는다. 띄운 뒤 `bash deploy/google-oauth.sh check 도메인`으로 리디렉션 주소를 확인한다.
 3. 실행:
 
    ```bash
@@ -586,11 +609,7 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
 git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 ```
 
-백업: `dbdata`(Postgres)와 `files`(원본·변환본) 볼륨을 함께 백업합니다. 예:
-
-```bash
-docker compose exec -T db pg_dump -U docai docai | gzip > backup-$(date +%F).sql.gz
-```
+백업: `dbdata`(Postgres)와 `files`(원본·변환본) 볼륨을 함께 백업해야 합니다. `sudo ./deploy/backup.sh`가 둘을 한 폴더에 담고, `sudo ./deploy/restore.sh latest`로 되돌립니다. 상태 점검은 `sudo ./deploy/healthcheck.sh`입니다([`docs/deploy.md`](docs/deploy.md)).
 
 ## 임베딩 모델 바꾸기
 

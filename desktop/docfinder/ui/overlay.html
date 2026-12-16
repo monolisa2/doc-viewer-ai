@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="token" content="__TOKEN__">
+<title>영역 선택</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; user-select: none; font-family: "Malgun Gothic", sans-serif; }
+  #shot { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: fill; -webkit-user-drag: none; }
+  #dim { position: fixed; inset: 0; background: rgba(10, 14, 30, .38); }
+  #sel { position: fixed; border: 2px solid #4c6bff; box-shadow: 0 0 0 9999px rgba(10, 14, 30, .38); display: none; }
+  #size { position: fixed; background: #171a21; color: #fff; font-size: 12px; padding: 2px 7px; display: none; }
+  #hint { position: fixed; left: 50%; top: 22px; transform: translateX(-50%); background: rgba(23, 26, 33, .88); color: #fff; padding: 8px 16px; font-size: 15px; pointer-events: none; }
+</style>
+</head>
+<body>
+<img id="shot" alt="" draggable="false">
+<div id="dim"></div><div id="sel"></div><div id="size"></div>
+<div id="hint">끌어서 찍을 부분을 고르세요 · Esc 또는 오른쪽 단추로 취소</div>
+<script>
+(() => {
+  const TOKEN = document.querySelector("meta[name=token]").content;
+  const $ = (id) => document.getElementById(id);
+  $("shot").src = "/api/capture/pending?k=" + encodeURIComponent(TOKEN);
+  let start = null, sent = false;
+  const send = async (body) => {
+    if (sent) return; sent = true;
+    try { await fetch("/api/capture/crop", { method: "POST", headers: { "X-Token": TOKEN, "Content-Type": "application/json" }, body: JSON.stringify(body) }); } catch {}
+    document.body.dataset.done = "1";
+  };
+  const rect = (e) => ({ x: Math.min(start.x, e.clientX), y: Math.min(start.y, e.clientY), w: Math.abs(e.clientX - start.x), h: Math.abs(e.clientY - start.y) });
+  addEventListener("mousedown", (e) => { if (e.button !== 0) return; start = { x: e.clientX, y: e.clientY }; $("dim").style.display = "none"; $("hint").style.display = "none"; });
+  addEventListener("mousemove", (e) => {
+    if (!start) return;
+    const r = rect(e), s = $("sel"), z = $("size");
+    Object.assign(s.style, { display: "block", left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
+    const k = ($("shot").naturalWidth || innerWidth) / innerWidth;
+    z.textContent = Math.round(r.w * k) + " × " + Math.round(r.h * k);
+    Object.assign(z.style, { display: "block", left: r.x + "px", top: Math.max(0, r.y - 24) + "px" });
+  });
+  addEventListener("mouseup", (e) => {
+    if (!start || e.button !== 0) return;
+    const r = rect(e); start = null;
+    if (r.w < 4 || r.h < 4) { $("sel").style.display = "none"; $("size").style.display = "none"; $("dim").style.display = ""; $("hint").style.display = ""; return; }
+    send({ x: r.x / innerWidth, y: r.y / innerHeight, w: r.w / innerWidth, h: r.h / innerHeight });
+  });
+  addEventListener("contextmenu", (e) => { e.preventDefault(); send({ cancel: true }); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") send({ cancel: true }); });
+})();
+</script>
+</body>
+</html>

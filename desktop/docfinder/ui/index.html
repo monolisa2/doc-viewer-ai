@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>모아찾기</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="logo"><span class="logo-mark" aria-hidden="true"></span><span>모아<b>찾기</b></span></div>
+    <nav>
+      <button class="nav on" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</button>
+      <button class="nav" data-view="capture"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>화면 캡처</button>
+      <button class="nav" data-view="pdf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>PDF 도구</button>
+      <button class="nav" data-view="zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 4h20v4H2zM10 12h4"/></svg>압축</button>
+      <button class="nav" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M8.5 9h7M8.5 13h4"/></svg>메모</button>
+      <button class="nav" data-view="video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>동영상 받기</button>
+      <button class="nav" data-view="clean"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>파일 정리</button>
+      <div class="nav-sep"></div>
+      <button class="nav" data-view="folders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>내 폴더</button>
+      <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>설정</button>
+    </nav>
+    <div class="rail-foot">
+      <div class="index-state" id="indexState" data-testid="index-state"></div>
+      <div class="offline"><span class="dot"></span>이 PC 안에서만 동작</div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- 찾기 -->
+    <section class="view" id="view-find">
+      <div class="find-head" id="findHead">
+        <h1 class="hero-title">무엇을 찾을까요?</h1>
+        <p class="hero-sub" id="hero-sub">문서 안의 내용까지 찾아서 정리해 드려요. 문장으로 물어봐도 됩니다.</p>
+        <form class="searchbar" id="searchForm" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="q" type="search" placeholder="예: 용역 계약 기간이 언제까지야?" autocomplete="off" aria-label="찾을 내용" data-testid="q">
+          <button type="submit" class="go" data-testid="go">찾기</button>
+        </form>
+        <div class="seg" id="modes" role="radiogroup" aria-label="찾는 방법">
+          <button type="button" class="on" data-mode="content" role="radio" aria-checked="true">내용으로 찾기</button>
+          <button type="button" data-mode="name" role="radio" aria-checked="false" data-testid="mode-name">이름으로 찾기</button>
+        </div>
+        <div class="chips" id="kinds" role="radiogroup" aria-label="파일 종류"></div>
+        <div class="examples" id="examples"></div>
+      </div>
+
+      <section class="recent" id="recent" hidden data-testid="recent">
+        <h3>최근에 고친 문서</h3>
+        <div class="recent-grid" id="recentGrid"></div>
+      </section>
+
+      <div class="results" id="results" hidden>
+        <div class="results-main">
+          <section class="summary card" id="summary" hidden data-testid="summary">
+            <h2><span class="spark" aria-hidden="true">✦</span>정리</h2>
+            <ol id="summaryList"></ol>
+            <p class="fine">문서에서 질문과 가장 가까운 문장을 그대로 뽑았습니다. 누르면 원문 위치를 보여 줘요.</p>
+          </section>
+          <div class="result-meta" id="resultMeta"></div>
+          <div id="fileList" data-testid="file-list"></div>
+          <section id="noteHits" hidden>
+            <h3 class="sec">메모에서</h3>
+            <div id="noteHitList"></div>
+          </section>
+          <section id="nameHits" hidden>
+            <h3 class="sec">이름에 들어 있는 파일</h3>
+            <div id="nameList"></div>
+          </section>
+        </div>
+        <aside class="preview" id="preview" hidden data-testid="preview">
+          <header>
+            <div class="pv-title"><span class="badge" id="pvKind"></span><strong id="pvName"></strong></div>
+            <button class="icon" id="pvClose" aria-label="미리보기 닫기">✕</button>
+          </header>
+          <div class="pv-actions">
+            <button class="btn primary" id="pvOpen">파일 열기</button>
+            <button class="btn" id="pvReveal">폴더에서 보기</button>
+          </div>
+          <div class="pv-path" id="pvPath"></div>
+          <div class="pv-body" id="pvBody"></div>
+        </aside>
+      </div>
+
+      <div class="empty" id="onboard" hidden data-testid="onboard">
+        <div class="empty-art" aria-hidden="true">📂</div>
+        <h2>먼저 찾아볼 폴더를 알려 주세요</h2>
+        <p>고른 폴더 안의 한글·PDF·워드·엑셀·파워포인트 문서를 읽어 둡니다.<br>문서는 이 PC 밖으로 나가지 않아요.</p>
+        <button class="btn primary big" id="onboardAdd">폴더 추가하기</button>
+      </div>
+    </section>
+
+    <!-- 화면 캡처 -->
+    <section class="view page" id="view-capture" hidden>
+      <div id="capHome">
+        <div class="page-head">
+          <div>
+            <h1>화면 캡처</h1>
+            <p class="muted">찍은 그림은 바로 꾸미고, 클립보드에 복사하거나 파일로 남길 수 있어요.</p>
+          </div>
+          <div class="head-actions"><button class="btn" id="capFolder">저장 폴더 열기</button></div>
+        </div>
+        <div class="cap-actions">
+          <button class="tile" id="capRegion" data-testid="cap-region"><span class="tile-ico" aria-hidden="true">⛶</span><strong>영역 캡처</strong><span>끌어서 고른 부분만</span></button>
+          <button class="tile" id="capFull" data-testid="cap-full"><span class="tile-ico" aria-hidden="true">🖥</span><strong>전체 화면</strong><span>보이는 화면 그대로</span></button>
+          <button class="tile" id="capWindow" hidden><span class="tile-ico" aria-hidden="true">▣</span><strong>창 캡처</strong><span>맨 앞에 있는 창 하나만</span></button>
+          <button class="tile" id="capScroll" hidden><span class="tile-ico" aria-hidden="true">⇵</span><strong>스크롤 캡처</strong><span>긴 화면을 내려 가며 한 장으로</span></button>
+          <button class="tile" id="capRec" data-testid="cap-rec"><span class="tile-ico" aria-hidden="true">⏺</span><strong id="capRecLabel">화면 녹화</strong><span id="capRecSub">GIF 또는 동영상(MP4)</span></button>
+          <div class="cap-opts card">
+            <label>찍기 전 기다리기
+              <select id="capDelay"><option value="0">바로</option><option value="3">3초</option><option value="5">5초</option></select>
+            </label>
+            <label>녹화 형식
+              <select id="capKind"><option value="gif">GIF (30초까지)</option><option value="mp4">동영상 MP4</option></select>
+            </label>
+            <label title="동영상(MP4)일 때만. PC에 따라 안 될 수 있어요.">PC 소리도 담기 <input type="checkbox" id="capSound"></label>
+            <label>녹화 길이
+              <select id="capSecs"><option value="5">5초</option><option value="10" selected>10초</option><option value="30">30초</option><option value="60">1분</option><option value="180">3분</option><option value="600">10분</option></select>
+            </label>
+          </div>
+        </div>
+        <p class="muted hotkeys" id="capHotkeys" hidden></p>
+        <h3 class="sec">찍어 둔 그림</h3>
+        <div class="cap-grid" id="capGrid" data-testid="cap-grid"></div>
+      </div>
+      <div id="capEdit" hidden data-testid="cap-edit">
+        <div class="ed-bar card">
+          <button class="btn" id="edBack">← 목록</button>
+          <div class="ed-tools" id="edTools" role="radiogroup" aria-label="도구"></div>
+          <div class="ed-colors" id="edColors" role="radiogroup" aria-label="색"></div>
+          <select id="edSize" aria-label="굵기"><option value="3">가늘게</option><option value="6" selected>보통</option><option value="12">굵게</option></select>
+          <button class="btn" id="edUndo" title="되돌리기 (Ctrl+Z)">되돌리기</button>
+          <span class="ed-gap"></span>
+          <button class="btn" id="edOcr" hidden>글자 읽기</button>
+          <button class="btn" id="edCopy" data-testid="ed-copy">복사</button>
+          <button class="btn primary" id="edSave" data-testid="ed-save">저장</button>
+          <button class="btn" id="edReveal">폴더에서 보기</button>
+          <button class="btn danger" id="edDelete">지우기</button>
+        </div>
+        <div class="ed-stage" id="edStage"><div class="ed-wrap" id="edWrap"><canvas id="edCanvas"></canvas><canvas id="edOver"></canvas><input id="edText" class="ed-text" hidden placeholder="글자를 쓰고 Enter"></div><img id="edGif" alt="" hidden><video id="edVideo" controls hidden></video></div>
+        <div class="card ocr-box" id="ocrBox" hidden>
+          <div class="ocr-head"><strong>그림에서 읽은 글자</strong><span class="muted" id="ocrNote"></span><button class="btn small primary" id="ocrCopy">글자 복사</button><button class="icon" id="ocrClose" aria-label="닫기">✕</button></div>
+          <textarea id="ocrText" aria-label="읽은 글자"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- PDF 도구 -->
+    <section class="view page" id="view-pdf" hidden>
+      <div class="page-head"><div><h1>PDF 도구</h1><p class="muted">합치고, 나누고, 돌리고, 그림으로 바꿉니다. 파일은 이 PC 밖으로 나가지 않아요.</p></div>
+        <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
+      <div class="job" id="pdfJob"></div>
+    </section>
+
+    <!-- 압축 -->
+    <section class="view page" id="view-zip" hidden>
+      <div class="page-head"><div><h1>압축</h1><p class="muted">여러 파일을 ZIP 하나로 묶거나, ZIP을 풉니다. 한글 이름이 깨진 압축 파일도 바로잡아 풀어요.</p></div>
+        <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
+      <div class="job" id="zipJob"></div>
+    </section>
+
+    <!-- 메모 -->
+    <section class="view" id="view-notes" hidden>
+      <div class="notes">
+        <div class="notes-list">
+          <div class="notes-top"><h1>메모</h1><button class="btn primary" id="noteNew" data-testid="note-new">새 메모</button></div>
+          <input id="noteSearch" type="search" placeholder="메모에서 찾기" aria-label="메모에서 찾기">
+          <div id="noteList" data-testid="note-list"></div>
+        </div>
+        <div class="notes-edit" id="noteEdit" hidden>
+          <div class="notes-bar">
+            <input id="noteTitle" placeholder="제목" aria-label="제목" data-testid="note-title">
+            <button class="btn" id="notePin">고정</button>
+            <button class="btn danger" id="noteDelete">지우기</button>
+          </div>
+          <textarea id="noteBody" placeholder="여기에 적어 두세요. 적는 대로 저장됩니다." aria-label="내용" data-testid="note-body"></textarea>
+          <div class="notes-foot muted" id="noteState"></div>
+        </div>
+        <div class="notes-empty" id="noteEmpty"><div class="empty-art" aria-hidden="true">📝</div><p class="muted">왼쪽에서 메모를 고르거나 ‘새 메모’를 눌러 주세요.</p></div>
+      </div>
+    </section>
+
+    <!-- 동영상 받기 -->
+    <section class="view page" id="view-video" hidden>
+      <div class="page-head"><div><h1>동영상 받기</h1><p class="muted">동영상이 있는 페이지 주소를 넣으면 파일로 저장합니다.</p></div>
+        <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
+      <form class="card video-form" id="videoForm">
+        <div class="row">
+          <input id="videoUrl" type="url" placeholder="https://…" autocomplete="off" aria-label="동영상 주소" data-testid="video-url">
+          <select id="videoQuality" aria-label="화질"><option value="best">가장 좋은 화질</option><option value="720">720p까지</option><option value="audio">소리만</option></select>
+          <button class="btn primary" type="submit" id="videoGo" data-testid="video-go">받기</button>
+        </div>
+        <p class="notice">내가 올렸거나 받아도 된다고 허락된 영상만 받아 주세요. 넷플릭스처럼 보호(DRM)된 영상은 받을 수 없습니다. 사이트 약관으로 내려받기를 금지한 곳이 많고, 그 책임은 받는 사람에게 있습니다.</p>
+        <div class="video-prog" id="videoProg" hidden>
+          <div class="progress-top"><strong id="videoTitle"></strong><span class="muted" id="videoPct"></span></div>
+          <div class="bar"><div id="videoBar"></div></div>
+          <button class="btn small" type="button" id="videoCancel">멈추기</button>
+        </div>
+        <p class="error" id="videoError" hidden></p>
+      </form>
+      <div class="card job-result" id="videoDone" hidden data-testid="video-done"></div>
+    </section>
+
+    <!-- 파일 정리 -->
+    <section class="view page" id="view-clean" hidden>
+      <div class="page-head"><div><h1>파일 정리</h1><p class="muted">‘내 폴더’에 넣은 폴더에서 자리를 많이 차지하는 파일과 내용이 똑같은 파일을 찾아 줍니다.</p></div></div>
+      <div class="job-tabs" id="cleanTabs"><button class="tab on" data-tab="large">큰 파일</button><button class="tab" data-tab="dupes" data-testid="clean-dupes">똑같은 파일</button></div>
+      <div class="clean-bar" id="cleanBar"><button class="btn primary" id="dupeStart" hidden>똑같은 파일 찾기</button><span class="muted" id="cleanState"></span><span class="ed-gap"></span><button class="btn danger" id="cleanRecycle" disabled>고른 파일 휴지통으로</button></div>
+      <div id="cleanList" data-testid="clean-list"></div>
+    </section>
+
+    <!-- 설정 -->
+    <section class="view page" id="view-settings" hidden>
+      <div class="page-head"><div><h1>설정</h1></div></div>
+      <div class="card set-row"><div><strong>결과를 저장하는 폴더</strong><p class="muted" id="setOut"></p></div><button class="btn" id="setOutBtn">바꾸기</button></div>
+      <div class="card set-row"><div><strong>Windows를 켤 때 함께 시작</strong><p class="muted">창은 띄우지 않고 알림 영역(트레이)에서 기다립니다. 캡처 단축키를 바로 쓸 수 있어요.</p></div><label class="switch"><input type="checkbox" id="setAuto"><span></span></label></div>
+      <div class="card set-row"><div><strong>창을 닫아도 계속 실행</strong><p class="muted">닫기(✕)를 누르면 알림 영역으로 숨습니다. 완전히 끄려면 트레이 아이콘을 오른쪽 단추로 눌러 ‘끝내기’.</p></div><label class="switch"><input type="checkbox" id="setTray"><span></span></label></div>
+      <p class="muted" id="setNote"></p>
+      <div class="card note"><strong>쓰고 있는 공개 소프트웨어</strong><p class="muted">PDFium, pypdf, Pillow, ONNX Runtime, multilingual-e5-small, py7zr, yt-dlp, FFmpeg(별도 실행 파일, GPL), pywebview, pystray, 프리젠테이션 글꼴(OFL).</p></div>
+    </section>
+
+    <!-- 내 폴더 -->
+    <section class="view page" id="view-folders" hidden>
+      <div class="page-head">
+        <div>
+          <h1>내 폴더</h1>
+          <p class="muted">여기 있는 폴더의 문서를 읽어 두고, 바뀐 파일은 10분마다 자동으로 다시 읽습니다.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" id="reindex" data-testid="reindex">지금 다시 읽기</button>
+          <button class="btn primary" id="addFolder" data-testid="add-folder">폴더 추가</button>
+        </div>
+      </div>
+      <form class="path-form card" id="pathForm" hidden>
+        <label for="pathInput">폴더 경로</label>
+        <div class="row">
+          <input id="pathInput" placeholder="예: C:\Users\나\Documents" data-testid="path-input">
+          <button class="btn primary" type="submit" data-testid="path-add">추가</button>
+        </div>
+        <p class="error" id="pathError" hidden></p>
+      </form>
+      <div class="stat-row" id="stats"></div>
+      <div class="progress-card card" id="progressCard" hidden>
+        <div class="progress-top"><strong id="progressText"></strong><span class="muted" id="progressFile"></span></div>
+        <div class="bar"><div id="progressBar"></div></div>
+      </div>
+      <div id="folderList" data-testid="folder-list"></div>
+      <details class="card errors" id="errorsBox" hidden>
+        <summary><strong id="errorsTitle"></strong><span class="muted"> 눌러서 이유 보기</span></summary>
+        <ul id="errorsList"></ul>
+      </details>
+      <div class="card note">
+        <strong>읽을 수 있는 파일</strong>
+        <p class="muted">한글(HWP·HWPX), PDF, 워드(DOCX), 엑셀(XLSX), 파워포인트(PPTX), 텍스트(TXT·MD·CSV). 파일 하나 100MB까지.
+        암호가 걸린 문서와 스캔한 PDF(사진처럼 찍힌 문서)는 아직 읽지 못합니다.</p>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+<script src="tools.js"></script>
+</body>
+</html>

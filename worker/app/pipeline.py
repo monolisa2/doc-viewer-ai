@@ -126,6 +126,10 @@ def process(conn, doc: dict) -> None:
                     "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)",
                     [(doc_id, user_id, c.seq, c.content, c.page, c.locator, to_pgvector(v)) for c, v in zip(chunks, vectors)],
                 )
+            # 관련 문서 추천용 문서 임베딩: 조각 임베딩의 평균
+            conn.execute("UPDATE documents SET embedding = (SELECT avg(embedding) FROM chunks WHERE document_id = %s "
+                         "AND user_id = %s AND embedding IS NOT NULL) WHERE id = %s AND user_id = %s",
+                         (doc_id, user_id, doc_id, user_id))
         full_text = "\n\n".join(b.text for b in ex.blocks)
         try:
             summary, keywords = summarize(full_text)

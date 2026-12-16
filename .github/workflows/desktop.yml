@@ -1,0 +1,104 @@
+# 모아찾기(Windows 프로그램) 빌드: 실제 Windows에서 테스트 → 실행 파일 → 설치 파일.
+# 결과물은 실행 기록의 Artifacts 에서 내려받는다.
+name: desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: desktop/requirements-dev.txt
+      - name: 의존성 설치
+        run: pip install -r requirements-dev.txt
+      - name: 내장 모델 받기 (multilingual-e5-small, MIT)
+        run: |
+          New-Item -ItemType Directory -Force model | Out-Null
+          $base = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/main"
+          Invoke-WebRequest "$base/onnx/model_quantized.onnx" -OutFile model/model_quantized.onnx
+          Invoke-WebRequest "$base/tokenizer.json" -OutFile model/tokenizer.json
+      - name: 7-Zip 함께 넣기 (RAR 등 풀기용, LGPL)
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Copy-Item "$env:ProgramFiles\7-Zip\7z.exe", "$env:ProgramFiles\7-Zip\7z.dll", "$env:ProgramFiles\7-Zip\License.txt" bin\
+      - name: 테스트 (뜻 검색 포함)
+        env:
+          MOAFINDER_MODEL: ${{ github.workspace }}\desktop\model
+          PYTHONUTF8: "1"
+        run: python -m pytest -q tests
+      - name: 실행 파일 만들기
+        run: pyinstaller --noconfirm build/moafinder.spec
+      - name: 만든 실행 파일 점검 (서버 모드로 띄워 실제 검색)
+        env:
+          MOAFINDER_DATA: ${{ runner.temp }}\moadata
+        run: |
+          $urlFile = "$env:RUNNER_TEMP\url.txt"
+          $p = Start-Process -FilePath dist\MoaFinder\MoaFinder.exe -ArgumentList "--serve","--url-file",$urlFile -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $urlFile); $i++) { Start-Sleep 1 }
+          if (-not (Test-Path $urlFile)) { throw "실행 파일이 뜨지 않았습니다" }
+          $url = Get-Content $urlFile
+          $base = $url.Split("/?")[0]; $token = $url.Split("k=")[1]
+          $h = @{ "X-Token" = $token }
+          $samples = (Resolve-Path ..\samples).Path
+          Invoke-RestMethod "$base/api/folders/add" -Method Post -Headers $h -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes((@{ path = $samples } | ConvertTo-Json)))
+          for ($i = 0; $i -lt 90; $i++) { $s = Invoke-RestMethod "$base/api/status" -Headers $h; if ($s.stats.ok -ge 5 -and -not $s.index.running) { break }; Start-Sleep 1 }
+          $s | ConvertTo-Json -Depth 4
+          if ($s.stats.ok -lt 5) { throw "문서를 읽지 못했습니다" }
+          if (-not $s.semantic) { throw "내장 모델이 실행 파일에 들어가지 않았습니다" }
+          $q = [uri]::EscapeDataString("월급날이 언제야?")
+          $r = Invoke-RestMethod "$base/api/search?q=$q" -Headers $h
+          $r.summary | ConvertTo-Json
+          if ($r.files.Count -lt 1) { throw "검색 결과가 없습니다" }
+          # 도구: 화면 캡처, 메모, 이름으로 찾기
+          $c = Invoke-RestMethod "$base/api/capture/shot" -Method Post -Headers $h -ContentType "application/json" -Body '{"mode":"full"}'
+          $c | ConvertTo-Json -Depth 3
+          if (-not $c.ok) { Write-Warning "이 빌드 서버에서는 화면을 찍지 못했습니다: $($c.error)" }
+          $n = Invoke-RestMethod "$base/api/note/save" -Method Post -Headers $h -ContentType "application/json" -Body '{"title":"t","body":"b"}'
+          if (-not $n.ok) { throw "메모를 저장하지 못했습니다" }
+          $nm = Invoke-RestMethod "$base/api/names?q=pdf" -Headers $h
+          if ($nm.files.Count -lt 1) { throw "이름으로 찾기 결과가 없습니다" }
+          # 함께 넣은 실행 파일들: 7-Zip, ffmpeg(동영상 녹화), yt-dlp(동영상 받기)
+          if (-not (Get-ChildItem dist\MoaFinder -Recurse -Filter 7z.exe)) { throw "7-Zip 이 실행 파일에 들어가지 않았습니다" }
+          $rec = Invoke-RestMethod "$base/api/record/start" -Method Post -Headers $h -ContentType "application/json" -Body '{"kind":"mp4","seconds":3}'
+          if (-not $rec.ok) { throw "동영상 녹화를 시작하지 못했습니다: $($rec.error)" }
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $s = Invoke-RestMethod "$base/api/status" -Headers $h; if (-not $s.capture.rec.running -and -not $s.capture.rec.saving) { break } }
+          $list = Invoke-RestMethod "$base/api/capture/list" -Headers $h
+          $list.items | ForEach-Object { "$($_.name) $($_.size)" }
+          if (-not ($list.items | Where-Object { $_.name -like "*.mp4" })) { throw "동영상 녹화 파일이 없습니다: $($s.capture.rec.error)" }
+          $web = Start-Process python -ArgumentList "-m","http.server","8799","--bind","127.0.0.1","--directory","$env:RUNNER_TEMP" -PassThru -WindowStyle Hidden
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\clip.mp4", [byte[]](0,0,0,24,102,116,121,112,109,112,52,50) + (New-Object byte[] 5000))
+          Start-Sleep 2
+          $v = Invoke-RestMethod "$base/api/video/start" -Method Post -Headers $h -ContentType "application/json" -Body '{"url":"http://127.0.0.1:8799/clip.mp4"}'
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 1; $s = Invoke-RestMethod "$base/api/status" -Headers $h; if (-not $s.video.running) { break } }
+          $s.video | ConvertTo-Json -Depth 3
+          if (-not $s.video.file) { throw "동영상 받기가 되지 않았습니다: $($s.video.error)" }
+          Stop-Process -Id $web.Id -Force
+          Stop-Process -Id $p.Id -Force
+      - name: 설치 파일 만들기
+        env:
+          MOA_VERSION: 0.1.${{ github.run_number }}
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" build\installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoaFinder-Setup
+          path: desktop/dist/MoaFinder-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 30
