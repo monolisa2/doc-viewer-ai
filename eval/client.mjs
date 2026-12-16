@@ -83,11 +83,11 @@ export class Client {
   }
 
   /** /api/chat SSE 를 끝까지 읽어 { status, answer, citations, conversationId, error } 로 돌려준다. */
-  async chat(question, { documentIds, conversationId } = {}) {
+  async chat(question, { documentIds, conversationId, regenerate } = {}) {
     const res = await this.req("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ question, documentIds, conversationId }),
+      body: JSON.stringify({ question, documentIds, conversationId, regenerate }),
     });
     if (!res.headers.get("content-type")?.includes("text/event-stream")) {
       return { status: res.status, error: (await res.json().catch(() => ({}))).error };

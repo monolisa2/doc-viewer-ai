@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import Markdown from "./Markdown";
 
 export type Citation = {
   n: number; documentId?: string; filename?: string; fileType?: string;
@@ -29,6 +30,7 @@ export default function ChatPanel({
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState<number | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   // 다른 대화를 고르면 그 대화의 메시지를 불러온다.
@@ -42,23 +44,25 @@ export default function ChatPanel({
     });
   }, [initialConv]);
 
+  // 대화가 있을 때만 맨 아래로 내린다(빈 대화창을 열 때 화면 전체가 아래로 밀리지 않게).
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
+    if (messages.length) endRef.current?.scrollIntoView({ block: "nearest" });
   }, [messages]);
 
-  async function ask(e: React.FormEvent) {
-    e.preventDefault();
-    const question = input.trim();
-    if (!question || busy) return;
-    setInput("");
+  // 질문을 보내거나(question) 마지막 답을 다시 만든다(regenerate). 답은 SSE로 한 글자씩 받는다.
+  async function run(payload: { question?: string; regenerate?: boolean }) {
     setBusy(true);
-    setMessages((m) => [...m, { role: "user", content: question }, { role: "assistant", content: "", pending: true }]);
+    if (payload.regenerate) {
+      setMessages((m) => [...m.slice(0, -1), { role: "assistant", content: "", pending: true }]);
+    } else {
+      setMessages((m) => [...m, { role: "user", content: payload.question! }, { role: "assistant", content: "", pending: true }]);
+    }
     const patchLast = (f: (m: Msg) => Msg) => setMessages((ms) => [...ms.slice(0, -1), f(ms[ms.length - 1])]);
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId, question, documentIds }),
+        body: JSON.stringify({ conversationId, documentIds, ...payload }),
       });
       if (!res.ok || !res.body) {
         const j = await res.json().catch(() => ({}));
@@ -93,11 +97,43 @@ export default function ChatPanel({
     }
   }
 
+  function ask(e: React.FormEvent) {
+    e.preventDefault();
+    const question = input.trim();
+    if (!question || busy) return;
+    setInput("");
+    run({ question });
+  }
+
+  async function copy(i: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // http(비보안) 주소에서는 clipboard API가 없을 수 있어 예전 방식으로 복사한다.
+      const t = document.createElement("textarea");
+      t.value = text;
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand("copy");
+      t.remove();
+    }
+    setCopied(i);
+    setTimeout(() => setCopied((c) => (c === i ? null : c)), 1500);
+  }
+
+  const lastIdx = messages.length - 1;
   return (
     <div className="chat">
+      {!messages.length && (
+        <div className="chat-empty muted">
+          문서 내용을 물어보세요. 답에는 근거가 된 쪽 번호가 붙고, 누르면 그 쪽으로 이동합니다.
+        </div>
+      )}
       {messages.map((m, i) => (
         <div key={i} className={`msg ${m.role}`} data-testid={`msg-${m.role}`}>
-          {m.error ? <span className="error">{m.content}</span> : m.content || (m.pending ? "답을 찾는 중…" : "")}
+          {m.error ? <span className="error">{m.content}</span>
+            : m.role === "assistant" && m.content ? <Markdown text={m.content} />
+            : m.content || (m.pending ? "답을 찾는 중…" : "")}
           {m.role === "assistant" && !m.pending && !m.error && (
             <>
               {!!m.citations?.length && (
@@ -113,6 +149,16 @@ export default function ChatPanel({
                   )}
                 </div>
               )}
+              <div className="msg-actions">
+                <button type="button" className="btn-small" onClick={() => copy(i, m.content)} data-testid="copy-answer">
+                  {copied === i ? "복사됨" : "복사"}
+                </button>
+                {i === lastIdx && conversationId && messages[i - 1]?.role === "user" && (
+                  <button type="button" className="btn-small" disabled={busy} onClick={() => run({ regenerate: true })} data-testid="regenerate">
+                    다시 답하기
+                  </button>
+                )}
+              </div>
               <div className="disclaimer">{DISCLAIMER}</div>
             </>
           )}
