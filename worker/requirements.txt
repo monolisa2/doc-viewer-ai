@@ -1,0 +1,6 @@
+psycopg[binary]==3.3.*
+pymupdf==1.28.*
+openpyxl==3.1.*
+olefile==0.47
+anthropic==2.21.*
+fastembed==0.8.*
