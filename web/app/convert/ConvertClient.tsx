@@ -47,14 +47,18 @@ export default function ConvertClient() {
   const [picks, setPicks] = useState<Pick[]>([]);
   const [convs, setConvs] = useState<Conv[] | null>(null);
   const [left, setLeft] = useState<{ remaining: number; limit: number } | null>(null);
+  const [guest, setGuest] = useState(false);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
-    const [c, u] = await Promise.all([fetch("/api/conversions"), fetch("/api/usage")]);
-    if (c.ok) setConvs((await c.json()).conversions);
-    if (u.ok) setLeft((await u.json()).conversions);
+    const c = await fetch("/api/conversions");
+    if (!c.ok) return;
+    const body = await c.json();
+    setConvs(body.conversions);
+    setLeft(body.usage);
+    setGuest(body.guest);
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -104,7 +108,10 @@ export default function ConvertClient() {
   return (
     <main className="container convert">
       <div className="page-head">
-        <h1>파일 변환</h1>
+        <div>
+          <h1>워드·PDF·한글 파일 변환</h1>
+          <p className="muted convert-sub">로그인 없이 바로 쓸 수 있습니다. 파일을 올리고 바꿀 형식을 고르세요.</p>
+        </div>
         {left && <span className="muted" data-testid="conv-usage">오늘 남은 변환 {left.remaining}/{left.limit}건</span>}
       </div>
 
@@ -178,7 +185,7 @@ export default function ConvertClient() {
       )}
 
       <h2 className="section-title">최근 변환</h2>
-      <p className="muted" style={{ marginTop: -6 }}>변환한 파일은 24시간 동안 내려받을 수 있고, 그 뒤 자동으로 지워집니다.</p>
+      <p className="muted" style={{ marginTop: -6 }}>변환한 파일은 24시간 동안 내려받을 수 있고, 그 뒤 자동으로 지워집니다.{guest && " 로그인하지 않았으므로 기록은 이 브라우저에서만 보입니다."}</p>
       {convs === null ? (
         <div className="skeleton" style={{ height: 64 }} />
       ) : convs.length === 0 ? (
