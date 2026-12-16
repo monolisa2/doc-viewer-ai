@@ -468,6 +468,7 @@
     $("setTray").checked = r.closeToTray; $("setTray").disabled = !r.tray;
     $("setAfter").value = r.afterCapture;
     $("setOcr").checked = r.ocrScans && r.canOcr; $("setOcr").disabled = !r.canOcr;
+    $("setOcrImg").checked = r.ocrImages && r.canOcr; $("setOcrImg").disabled = !r.canOcr;
     $("keyList").innerHTML = Object.entries(r.hotkeyNames).map(([k, name]) => `<label>${esc(name)}<span>Ctrl+Alt+</span><input data-key="${k}" maxlength="1" value="${esc(r.hotkeys[k])}" ${r.canHotkeys ? "" : "disabled"} aria-label="${esc(name)} 글쇠"></label>`).join("");
     $("setOutBtn").hidden = r.outDirLocked;
     $("setNote").textContent = r.canAutostart ? "" : "자동 시작과 트레이는 설치한 Windows 프로그램에서만 켤 수 있어요.";
@@ -478,6 +479,7 @@
   $("noticesBox").addEventListener("toggle", async () => { if ($("noticesBox").open && !$("noticesText").textContent) $("noticesText").textContent = (await api("/api/notices")).text; });
   $("setAfter").addEventListener("change", () => setOpt({ afterCapture: $("setAfter").value }));
   $("setOcr").addEventListener("change", () => setOpt({ ocrScans: $("setOcr").checked }));
+  $("setOcrImg").addEventListener("change", () => setOpt({ ocrImages: $("setOcrImg").checked }));
   $("keyList").addEventListener("change", async (e) => {
     const inp = e.target.closest("[data-key]"); if (!inp) return;
     const r = await api("/api/settings", { hotkeys: { [inp.dataset.key]: inp.value } });

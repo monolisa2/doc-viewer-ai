@@ -287,7 +287,101 @@ def test_inbox_and_instant_pickup(tmp_path, embedder, monkeypatch):
         assert a.status()["inboxOn"] is True
     finally:
         a.watcher.stop()
-        time.sleep(2.5)
-        while a.indexer.status["running"]:
-            time.sleep(0.1)
+        time.sleep(2.0)   # 늦게 오는 변화 알림까지 지나간 뒤
+        a.auto.stop()
         store.close()
+
+
+def test_two_stage_index_and_vector_cache(tmp_path, docs, embedder):
+    """글자만 먼저 읽어도 낱말로 찾아지고, 뜻 벡터는 나중에 붙는다. 벡터 캐시는 새로 붙은 것만 더 읽는다."""
+    if embedder is None:
+        pytest.skip("내장 모델 필요")
+    store = Store(tmp_path / "t" / "index.db")
+    a = App(store, embedder)
+    store.add_folder(str(docs))
+    real = a.indexer.embed_pending
+    a.indexer.embed_pending = lambda: None
+    a.indexer.run()
+    st = store.stats()
+    assert st["chunks"] > 0 and st["pending"] == st["chunks"]
+    assert a.searcher.search("지체상금")["files"][0]["name"] == "용역계약서_가상.docx"   # 낱말로는 벌써 찾아짐
+    assert a.searcher._n == 0
+    real()
+    assert store.stats()["pending"] == 0
+    assert a.searcher.search("월급날이 언제야?")["files"][0]["name"].startswith("취업규칙")
+    n = a.searcher._n
+    assert n == st["chunks"]
+    (docs / "새 문서.txt").write_text("구내식당 점심은 11시 30분부터 1시까지 운영합니다.", encoding="utf-8")
+    a.indexer.embed_pending = real
+    a.indexer.run()
+    assert a.searcher.search("구내식당 점심 시간")["files"][0]["name"] == "새 문서.txt" and a.searcher._n == n + 1
+    store.close()
+
+
+def test_names_only_changed_rows(tmp_path):
+    store = Store(tmp_path / "n2" / "index.db")
+    store.replace_names([("/a/가.txt", "가.txt", 1, 1.0), ("/a/나.txt", "나.txt", 2, 2.0)])
+    store.replace_names([("/a/가.txt", "가.txt", 1, 1.0), ("/a/다.txt", "다.txt", 3, 3.0)])
+    assert sorted(r["name"] for r in store.q("SELECT name FROM names")) == ["가.txt", "다.txt"]
+    store.close()
+
+
+def test_quick_search_handoff(app):
+    httpd, url = serve(app)
+    try:
+        base = url.split("/?")[0]
+        assert _get(url.replace("/?k=", "/quick.html?k="))[0] == 200
+        from urllib.parse import quote
+        assert _get(base + "/api/search?quick=1&q=" + quote("지체상금"), app.token)[0] == 200
+        assert app.history() == []                      # 빠른 찾기는 기록하지 않는다
+        req = urllib.request.Request(base + "/api/quick/full", data=json.dumps({"q": "지체상금"}).encode(), headers={"X-Token": app.token, "Content-Type": "application/json"})
+        urllib.request.urlopen(req).close()
+        assert json.loads(_get(base + "/api/status", app.token)[1])["ask"] == "지체상금"
+        assert json.loads(_get(base + "/api/status", app.token)[1])["ask"] is None   # 한 번만
+    finally:
+        httpd.shutdown()
+
+
+def test_extras_attachments_exclude_pause_export_favs(app, docs, tmp_path, monkeypatch):
+    from email.message import EmailMessage
+    monkeypatch.setenv("MOAFINDER_OUT", str(tmp_path / "out"))
+    m = EmailMessage()
+    m["Subject"] = "계약서 보냅니다"
+    m.set_content("첨부 확인 부탁드립니다.")
+    m.add_attachment((SAMPLES / "용역계약서_가상.docx").read_bytes(), maintype="application", subtype="octet-stream", filename="계약서 최종.docx")
+    (docs / "메일.eml").write_bytes(bytes(m))
+    (docs / "백업").mkdir()
+    (docs / "백업" / "옛 문서.txt").write_text("폐기 예정 창고 열쇠는 경비실에 있습니다.", encoding="utf-8")
+    (docs / "임시.bak.txt").write_text("임시 파일 창고 열쇠", encoding="utf-8")
+    # 멈춰 두면 읽지 않는다
+    app.set_paused(True)
+    assert app.indexer.run() is False and app.status()["index"]["paused"]
+    app.set_paused(False)
+    app.indexer.run()
+    hit = [f for f in app.searcher.search("지체상금", kind="mail")["files"]]
+    assert hit and hit[0]["snippets"][0]["loc"] == "첨부: 계약서 최종.docx"
+    assert app.searcher.search("창고 열쇠")["files"]
+    # 빼 두기
+    app.set_exclude("백업\n*.bak.txt\n")
+    app.indexer.run()
+    assert app.searcher.search("창고 열쇠")["files"] == [] and app.status()["exclude"] == "백업\n*.bak.txt"
+    # 내보내기
+    r = app.export_search("지체상금", None, 0)
+    text = Path(r["file"]).read_text(encoding="utf-8-sig")
+    assert r["ok"] and "용역계약서_가상.docx" in text and text.startswith("찾은 말,지체상금")
+    assert app.export_search("zzqqxx", None, 0)["ok"] is False
+    # 즐겨찾기
+    path = app.searcher.search("지체상금")["files"][0]["path"]
+    app.store.set_fav(path, True, 1.0)
+    assert [f["path"] for f in app.store.favs()] == [path] and app.searcher.search("지체상금")["files"][0]["fav"] is True
+    app.store.set_fav(path, False, 2.0)
+    assert app.store.favs() == []
+
+
+def test_pdf_reading_is_safe_across_threads():
+    """PDF 엔진은 여러 스레드에서 함께 쓰면 죽는다 → 잠금으로 한 번에 하나만. (잠금이 빠지면 이 테스트에서 프로그램이 죽는다)"""
+    from concurrent.futures import ThreadPoolExecutor
+    pdf = SAMPLES / "취업규칙_한빛데이터_가상.pdf"
+    with ThreadPoolExecutor(8) as pool:
+        out = list(pool.map(lambda _: len(read(pdf)), range(48)))
+    assert out == [20] * 48

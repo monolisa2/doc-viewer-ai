@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import re
+import threading
 import struct
 import zipfile
 import zlib
@@ -76,6 +77,21 @@ def _num_key(name: str) -> int:
 
 
 # ---------------------------------------------------------------- PDF
+# PDFium 은 여러 스레드에서 함께 쓰면 죽는다. PDF 를 다루는 모든 곳(읽기·도구·스캔 글자 읽기)이 이 잠금을 잡는다.
+PDFIUM = threading.RLock()
+
+
+def pdfium_locked(fn):
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(*a, **k):
+        with PDFIUM:
+            return fn(*a, **k)
+    return wrap
+
+
+@pdfium_locked
 def read_pdf(data: bytes) -> list[Part]:
     import pypdfium2 as pdfium
 
@@ -472,6 +488,7 @@ def read_html(data: bytes) -> list[Part]:
 
 
 def read_mail(data: bytes) -> list[Part]:
+    extra: list[Part] = []
     if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":       # 아웃룩 MSG
         ole = _ole(data, "메일(MSG)")
         try:
@@ -501,8 +518,24 @@ def read_mail(data: bytes) -> list[Part]:
             body = ""
         if part and part.get_content_type() == "text/html":
             body = _html_text(body)
+        # 첨부 파일: 읽을 수 있는 형식이면 내용도 함께 읽는다(10개, 하나에 20MB까지).
+        try:
+            atts = list(msg.iter_attachments())[:10]
+        except Exception:
+            atts = []
+        for a in atts:
+            name = a.get_filename() or ""
+            kind = TYPES.get(Path(name).suffix.lower())
+            if not kind or kind == "mail":
+                continue
+            try:
+                raw = a.get_payload(decode=True) or b""
+                if 0 < len(raw) <= 20 * 1024 * 1024:
+                    extra += [Part(x.text, f"첨부: {name}" + (f" · {x.where}" if x.where else "")) for x in READERS[kind](raw)]
+            except Exception:
+                continue
     head = "\n".join(x for x in (f"제목: {subject}" if subject else "", f"보낸 사람: {sender}" if sender else "", f"받는 사람: {to}" if to else "") if x)
-    return [Part(f"{head}\n\n{body}", None)]
+    return [Part(f"{head}\n\n{body}", None)] + extra
 
 
 READERS = {

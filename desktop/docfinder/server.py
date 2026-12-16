@@ -33,7 +33,7 @@ UI_DIR = Path(__file__).parent / "ui"
 
 
 class App:
-    HOTKEYS = (("region", "A", "영역 캡처"), ("full", "S", "전체 캡처"), ("window", "W", "창 캡처"), ("recstop", "R", "녹화 멈춤"))
+    HOTKEYS = (("region", "A", "영역 캡처"), ("full", "S", "전체 캡처"), ("window", "W", "창 캡처"), ("recstop", "R", "녹화 멈춤"), ("quick", "F", "빠른 찾기"))
 
     def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600, ui=None, grabber=None, policy: dict | None = None):
         # policy: 회사에서 미리 정해 두는 값(policy.json). disable 에 든 기능은 화면에서 숨기고 요청도 거절한다.
@@ -58,12 +58,13 @@ class App:
         self.cleaner = Cleaner(store)
         self.ui = ui
         self.tray = False               # 트레이 아이콘이 떠 있는지
+        self.ask: str | None = None     # 빠른 찾기 창에서 "큰 창에서 모두 보기"로 넘긴 말(큰 창이 한 번 받아 간다)
         self.hotkeys: list[str] = []    # 등록된 단축키(창 실행 + Windows 에서만)
 
     def settings(self) -> dict:
         return {"outDir": str(self.out_dir()), "autostart": winapi.get_autostart(), "canAutostart": winapi.autostart_command() is not None,
                 "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None,
-                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN,
+                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN, "ocrImages": self.store.get("ocr_images", "0") == "1",
                 "hotkeys": self.hotkey_letters(), "hotkeyNames": {k: n for k, _, n in self.HOTKEYS}, "canHotkeys": self.apply_hotkeys is not None,
                 "outDirLocked": bool(self.policy.get("outDir")) and not self.store.get("out_dir")}
 
@@ -75,6 +76,9 @@ class App:
             if b["ocrScans"]:
                 self.store.set("ocr_pass", "0")   # 다음에 훑을 때 스캔 문서를 다시 읽는다
                 self.auto.kick()
+        if "ocrImages" in b:
+            self.store.set("ocr_images", "1" if b["ocrImages"] else "0")
+            self.auto.kick()
         if isinstance(b.get("hotkeys"), dict):
             new = {k: str(v).upper() for k, v in b["hotkeys"].items() if k in self.hotkey_letters()}
             merged = {**self.hotkey_letters(), **new}
@@ -132,6 +136,44 @@ class App:
             unique_path(folder, safe_name(title, "메모") + ".txt").write_text(f"{n['title']}\n\n{n['body']}" if n["title"] else n["body"], encoding="utf-8-sig")
         return {"ok": True, "folder": str(folder), "count": len(notes)}
 
+    def set_paused(self, on: bool) -> dict:
+        self.store.set("paused", "1" if on else "0")
+        if on:
+            self.indexer.stop_flag.set()
+        else:
+            self.auto.kick()
+        return {"ok": True, "paused": on}
+
+    def set_exclude(self, text: str) -> dict:
+        lines = [x.strip() for x in str(text).splitlines() if x.strip()][:200]
+        self.store.set("exclude", "\n".join(lines))
+        self.auto.kick()
+        return {"ok": True, "exclude": "\n".join(lines)}
+
+    def export_search(self, query: str, kind: str | None, since: float) -> dict:
+        """찾은 결과를 엑셀에서 열리는 표(CSV)로 저장한다."""
+        import csv
+        r = self.searcher.search(query[:300], kind, limit_files=200, since=since)
+        if not r["files"]:
+            return {"ok": False, "error": "내보낼 결과가 없습니다."}
+        out = unique_path(self.out_dir() / "찾은 결과", safe_name(f"{query[:40]} {time.strftime('%Y-%m-%d %H%M')}", "결과") + ".csv")
+        day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))  # noqa: E731
+        with open(out, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["찾은 말", query])
+            for s in r["summary"]:
+                w.writerow(["정리", s["text"], s["name"], s["loc"] or ""])
+            w.writerow([])
+            w.writerow(["문서", "위치", "내용", "폴더", "고친 날"])
+            for fi in r["files"]:
+                for sn in fi["snippets"]:
+                    w.writerow([fi["name"], sn["loc"] or "", sn["text"], str(Path(fi["path"]).parent), day(fi["mtime"])])
+        return {"ok": True, "file": str(out), "folder": str(out.parent), "count": len(r["files"])}
+
+    def take_ask(self) -> str | None:
+        q, self.ask = self.ask, None
+        return q
+
     def start_background(self):
         self.auto.start()
         self.watcher.sync(self.store.folders())
@@ -183,10 +225,11 @@ class App:
     # ---- API
     def status(self) -> dict:
         return {
-            "stats": self.store.stats(), "index": dict(self.indexer.status), "folders": self.store.folders(),
+            "stats": self.store.stats(), "index": {**self.indexer.status, "paused": self.store.get("paused") == "1"},
+            "exclude": self.store.get("exclude") or "", "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
             "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
-            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled),
+            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled), "ask": self.take_ask(),
             "inbox": str(self.inbox_dir()), "inboxOn": str(self.inbox_dir().resolve()) in self.store.folders(),
             "video": dict(self.video.state), "dupes": {k: self.cleaner.state[k] for k in ("running", "done", "total")},
         }
@@ -373,13 +416,15 @@ def make_handler(app: App):
                 if u.path == "/api/search":
                     kind = (q.get("kind") or [""])[0] or None
                     res = app.searcher.search(one("q")[:300], kind, since=_num(one("since")))
-                    if res["files"]:
+                    if res["files"] and not one("quick"):   # 빠른 찾기는 글자를 칠 때마다 찾으므로 기록하지 않는다
                         app.remember(one("q"))
                     return self._json(res)
                 if u.path == "/api/notices":
                     cands = [Path(getattr(sys, "_MEIPASS", "")) / "THIRD_PARTY_NOTICES.txt", Path(__file__).parents[1] / "THIRD_PARTY_NOTICES.txt"]
                     f = next((c for c in cands if c.is_file()), None)
                     return self._json({"text": f.read_text(encoding="utf-8") if f else "목록 파일을 찾지 못했습니다."})
+                if u.path == "/api/favs":
+                    return self._json({"files": app.store.favs()})
                 if u.path == "/api/history":
                     return self._json({"items": app.history()})
                 if u.path == "/api/recent":
@@ -470,6 +515,17 @@ def make_handler(app: App):
                 return self._json(app.cleaner.recycle(b.get("paths") if isinstance(b.get("paths"), list) else []))
             if u.path == "/api/settings":
                 return self._json(app.set_settings(b))
+            if u.path == "/api/quick/hide":
+                if app.ui:
+                    app.ui.hide_quick()
+                return self._json({"ok": True})
+            if u.path == "/api/quick/full":
+                app.ask = str(b.get("q") or "")[:300] or None
+                if app.ui:
+                    app.ui.hide_quick()
+                    app.ui.show()
+                    app.ui.poke()
+                return self._json({"ok": True})
             if u.path == "/api/show":
                 if app.ui:
                     app.ui.show()
@@ -504,6 +560,18 @@ def make_handler(app: App):
                 return self._json(app.add_folder(b.get("path")))
             if u.path == "/api/folders/remove":
                 return self._json(app.remove_folder(str(b.get("path") or "")))
+            if u.path == "/api/pause":
+                return self._json(app.set_paused(bool(b.get("on"))))
+            if u.path == "/api/exclude":
+                return self._json(app.set_exclude(b.get("text") or ""))
+            if u.path == "/api/search/export":
+                return self._json(app.export_search(str(b.get("q") or ""), str(b.get("kind") or "") or None, _num(b.get("since"))))
+            if u.path == "/api/fav":
+                path = str(b.get("path") or "")
+                if not app.store.q("SELECT 1 FROM files WHERE path = ?", (path,)):
+                    return self._json({"ok": False, "error": "읽어 둔 문서만 즐겨찾기에 넣을 수 있습니다."})
+                app.store.set_fav(path, bool(b.get("on")), time.time())
+                return self._json({"ok": True})
             if u.path == "/api/reindex":
                 app.auto.kick()
                 return self._json({"ok": True})

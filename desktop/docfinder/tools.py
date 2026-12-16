@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 from . import winapi
+from .extract import PDFIUM, pdfium_locked
 
 MAX_UPLOAD = 1024 * 1024 * 1024      # 파일 하나 1GB
 MAX_JOB_FILES = 2000
@@ -540,6 +541,7 @@ def parse_pages(spec: str, total: int) -> list[int]:
     return out
 
 
+@pdfium_locked
 def _open_pdf(path: Path):
     import pypdfium2 as pdfium
     try:
@@ -550,6 +552,7 @@ def _open_pdf(path: Path):
         raise ToolError(f"PDF를 열 수 없습니다(깨졌거나 PDF가 아님): {path.name}") from None
 
 
+@pdfium_locked
 def pdf_merge(paths: list[Path], out: Path):
     import pypdfium2 as pdfium
     if len(paths) < 2:
@@ -563,6 +566,7 @@ def pdf_merge(paths: list[Path], out: Path):
     new.close()
 
 
+@pdfium_locked
 def pdf_extract(path: Path, pages: list[int], out: Path):
     import pypdfium2 as pdfium
     src = _open_pdf(path)
@@ -573,6 +577,7 @@ def pdf_extract(path: Path, pages: list[int], out: Path):
     src.close()
 
 
+@pdfium_locked
 def pdf_split(path: Path, every: int, folder: Path, stem: str) -> list[Path]:
     src = _open_pdf(path)
     n = len(src)
@@ -590,6 +595,7 @@ def pdf_split(path: Path, every: int, folder: Path, stem: str) -> list[Path]:
     return outs
 
 
+@pdfium_locked
 def pdf_rotate(path: Path, pages: list[int] | None, degrees: int, out: Path):
     if degrees not in (90, 180, 270):
         raise ToolError("90, 180, 270도 중에서 골라 주세요.")
@@ -602,6 +608,7 @@ def pdf_rotate(path: Path, pages: list[int] | None, degrees: int, out: Path):
     doc.close()
 
 
+@pdfium_locked
 def pdf_to_images(path: Path, folder: Path, stem: str, fmt: str = "png", dpi: int = 150) -> list[Path]:
     doc = _open_pdf(path)
     dpi = max(50, min(int(dpi), 300))
@@ -645,6 +652,7 @@ def images_to_pdf(paths: list[Path], out: Path):
     pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=150)
 
 
+@pdfium_locked
 def pdf_delete(path: Path, pages: list[int], out: Path):
     src = _open_pdf(path)
     keep = [i for i in range(len(src)) if i not in set(pages)]
@@ -670,6 +678,7 @@ def _pypdf_reader(path: Path, password: str | None):
         raise ToolError(f"PDF를 열 수 없습니다(깨졌거나 PDF가 아님): {path.name}") from None
 
 
+@pdfium_locked
 def pdf_lock(path: Path, password: str, out: Path):
     from pypdf import PdfWriter
     if len(password) < 4:
@@ -680,6 +689,7 @@ def pdf_lock(path: Path, password: str, out: Path):
         w.write(f)
 
 
+@pdfium_locked
 def pdf_unlock(path: Path, password: str, out: Path):
     from pypdf import PdfWriter
     r = _pypdf_reader(path, password)
@@ -690,6 +700,7 @@ def pdf_unlock(path: Path, password: str, out: Path):
         w.write(f)
 
 
+@pdfium_locked
 def pdf_compress(path: Path, out: Path, quality: int = 60, max_side: int = 1600):
     """그림을 줄이고 다시 눌러 담아 용량을 줄인다. 글자는 그대로 둔다."""
     from PIL import Image
@@ -719,6 +730,7 @@ def pdf_compress(path: Path, out: Path, quality: int = 60, max_side: int = 1600)
         shutil.copyfile(path, out)
 
 
+@pdfium_locked
 def pdf_text(path: Path, out: Path):
     from .extract import ReadError, read
     try:
@@ -1100,9 +1112,10 @@ class Jobs:
         info = {"ok": True, "index": len(files) - 1, "name": name}
         if name.lower().endswith(".pdf"):
             try:
-                doc = _open_pdf(p)
-                info["pages"] = len(doc)
-                doc.close()
+                with PDFIUM:
+                    doc = _open_pdf(p)
+                    info["pages"] = len(doc)
+                    doc.close()
             except ToolError as e:
                 info["warn"] = str(e)
         return info
@@ -1163,9 +1176,10 @@ class Jobs:
             outs: list[Path] = []
             for f in files:
                 st = Path(f["name"]).stem
-                doc = _open_pdf(f["path"])
-                total = len(doc)
-                doc.close()
+                with PDFIUM:
+                    doc = _open_pdf(f["path"])
+                    total = len(doc)
+                    doc.close()
                 if op == "pdf.extract":
                     pages = parse_pages(str(o.get("pages") or ""), total)
                     out = unique_path(pdf_dir, f"{st} (뽑은 쪽).pdf")

@@ -49,6 +49,7 @@
         <div class="examples history" id="history" hidden></div>
       </div>
 
+      <section class="recent" id="favs" hidden data-testid="favs"><h3>즐겨찾기</h3><div class="recent-grid" id="favGrid"></div></section>
       <section class="recent" id="recent" hidden data-testid="recent">
         <h3>최근에 고친 문서</h3>
         <div class="recent-grid" id="recentGrid"></div>
@@ -61,7 +62,7 @@
             <ol id="summaryList"></ol>
             <p class="fine">문서에서 질문과 가장 가까운 문장을 그대로 뽑았습니다. 누르면 원문 위치를 보여 줘요.</p>
           </section>
-          <div class="result-meta" id="resultMeta"></div>
+          <div class="result-meta"><span id="resultMeta"></span><button class="link" id="exportBtn" hidden data-testid="export">결과를 표로 내보내기</button></div>
           <div id="fileList" data-testid="file-list"></div>
           <section id="noteHits" hidden>
             <h3 class="sec">메모에서</h3>
@@ -222,6 +223,7 @@
       <div class="card set-row"><div><strong>화면을 찍은 뒤</strong><p class="muted">‘클립보드에만’을 고르면 꾸미기 화면을 열지 않고, 숨어 있던 창도 그대로 둡니다.</p></div>
         <select id="setAfter"><option value="edit">꾸미기 화면 열기</option><option value="clip">클립보드에만 넣기</option></select></div>
       <div class="card set-row"><div><strong>스캔한 PDF도 글자를 읽어 찾기</strong><p class="muted">사진처럼 찍힌 문서의 글자를 Windows 글자 인식으로 읽어 둡니다(문서 하나에 60쪽까지). 문서를 읽는 시간이 길어집니다.</p></div><label class="switch"><input type="checkbox" id="setOcr"><span></span></label></div>
+      <div class="card set-row"><div><strong>그림 속 글자도 읽어 찾기</strong><p class="muted">폴더 안의 그림(PNG·JPG 등)에 적힌 글자를 읽어 둡니다. 캡처해 둔 화면, 찍어 둔 영수증·명함을 찾을 때 좋아요. 그림이 많으면 처음에 오래 걸립니다(한 장에 1초 안팎).</p></div><label class="switch"><input type="checkbox" id="setOcrImg"><span></span></label></div>
       <div class="card set-keys" id="setKeys"><strong>캡처 단축키</strong><p class="muted">Ctrl+Alt 와 함께 누를 글쇠 한 개씩(영문자·숫자). 다른 프로그램과 겹치면 바꿔 주세요.</p><div class="keys" id="keyList"></div><p class="error" id="keyError" hidden></p></div>
       <details class="card set-keys" id="noticesBox"><summary><strong>함께 들어 있는 프로그램과 사용 조건</strong></summary><pre id="noticesText" class="notices"></pre></details>
       <p class="muted">문서 내용과 찾은 말은 이 PC 밖으로 나가지 않습니다. 사용 기록도 모으지 않습니다.</p>
@@ -237,6 +239,7 @@
           <p class="muted">여기 있는 폴더의 문서를 읽어 기억해 둡니다. 파일을 넣거나 고치면 몇 초 안에 알아채고 다시 읽습니다.</p>
         </div>
         <div class="head-actions">
+          <button class="btn" id="pauseBtn" data-testid="pause">잠시 멈춤</button>
           <button class="btn" id="reindex" data-testid="reindex">지금 다시 읽기</button>
           <button class="btn primary" id="addFolder" data-testid="add-folder">폴더 추가</button>
         </div>
@@ -266,6 +269,12 @@
       <details class="card errors" id="errorsBox" hidden>
         <summary><strong id="errorsTitle"></strong><span class="muted"> 눌러서 이유 보기</span></summary>
         <ul id="errorsList"></ul>
+      </details>
+      <details class="card set-keys" id="excludeBox">
+        <summary><strong>빼고 싶은 폴더·파일</strong><span class="muted"> 이름을 한 줄에 하나씩</span></summary>
+        <p class="muted">여기 적은 이름의 폴더와 파일은 읽지 않습니다. <code>*.tmp</code>, <code>백업*</code> 처럼 별표도 쓸 수 있어요.</p>
+        <textarea id="excludeText" rows="4" placeholder="예:&#10;백업&#10;개인&#10;*.bak" data-testid="exclude-text"></textarea>
+        <div><button class="btn primary" id="excludeSave" data-testid="exclude-save">저장하고 다시 읽기</button></div>
       </details>
       <div class="card note">
         <strong>읽을 수 있는 파일</strong>

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import re
+import threading
 import time
 from dataclasses import dataclass
 
@@ -87,7 +88,7 @@ def sentences(text: str) -> list[str]:
 
 # 질문이 무엇을 묻는지(날짜·금액·수량)에 따라, 그런 값이 들어 있는 문장을 조금 더 쳐 준다.
 _ASK = [
-    (re.compile(r"언제|며칠|몇\s*일|날짜|기간|기한|일정|시기|마감|까지"), re.compile(r"\d+\s*(?:년|월|일)|\d{1,2}\s*시(?!간)|\d{4}\s*[.\-/]\s*\d{1,2}|매월|매주|매년")),
+    (re.compile(r"언제|며칠|몇\s*일|날짜|기간|기한|일정|시기|마감|까지"), re.compile(r"\d+\s*(?:년|월|일)(?!\s*(?:마다|동안|간|이내|이상|이하|분|치))|\d{1,2}\s*시(?!간)|\d{4}\s*[.\-/]\s*\d{1,2}|매월|매주|매년")),
     (re.compile(r"얼마|금액|비용|가격|예산|매출|급여|연봉|단가|수수료"), re.compile(r"\d[\d,.]*\s*(?:원|만|억|천|%|퍼센트)|[₩$]\s*\d|\d{7,}")),
     (re.compile(r"몇\s*(명|개|건|번|회|곳|시간)|인원|수량|횟수"), re.compile(r"\d+\s*(?:명|개|건|번|회|곳|시간)")),
 ]
@@ -120,37 +121,68 @@ class Hit:
 # 화면의 종류 단추 하나가 여러 형식을 묶는다.
 KIND_GROUPS = {
     "hwp": {"hwp", "hwpx"}, "word": {"docx", "doc"}, "excel": {"xlsx", "xls"}, "ppt": {"pptx", "ppt"},
-    "mail": {"mail"}, "txt": {"txt", "html"}, "pdf": {"pdf"},
+    "mail": {"mail"}, "image": {"image"}, "txt": {"txt", "html"}, "pdf": {"pdf"},
 }
+
+
+BLOCK = 65536   # 한 번에 견주는 벡터 수
 
 
 class Searcher:
     def __init__(self, store: Store, embedder: Embedder | None):
         self.store = store
         self.embedder = embedder
-        self._version = -1
+        self._lock = threading.Lock()
+        self._n = 0                    # 들고 있는 벡터 수
+        self._seq = 0                  # 어디까지 읽었는지(eseq)
+        self._removed_at = -1
+        self._pos: dict[int, int] = {}  # 조각 id → 줄 번호
         self._ids = np.zeros(0, np.int64)
-        self._files = np.zeros(0, np.int64)
-        self._mat = np.zeros((0, 384), np.float32)
+        self._mat = np.zeros((0, 384), np.float16)
+        self._total = (0.0, 1)         # (잰 때, 조각 수)
 
     def _load(self):
-        """조각 벡터를 메모리에 올려 둔다(색인이 바뀌었을 때만 다시 읽음)."""
-        if self._version == self.store.version and len(self._ids):
+        """조각 벡터를 메모리에 둔다. 지난번 이후에 붙은 벡터만 더 읽고, 지워진 것이 많이 쌓이면 새로 짠다.
+        메모리를 아끼려고 16비트로 들고 있다(조각 하나에 768바이트)."""
+        with self._lock:
+            self._load_locked()
+
+    def _load_locked(self):
+        st = self.store
+        if self._removed_at < 0 or st.removed - self._removed_at > max(2000, self._n // 5):
+            self._n, self._seq, self._removed_at, self._pos = 0, 0, st.removed, {}
+        if self._seq >= st.eseq:
             return
-        rows = self.store.q("SELECT id, file_id, emb FROM chunks WHERE emb IS NOT NULL")
-        self._version = self.store.version
-        if not rows:
-            self._ids, self._files, self._mat = np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros((0, 384), np.float32)
-            return
-        self._ids = np.array([r["id"] for r in rows], np.int64)
-        self._files = np.array([r["file_id"] for r in rows], np.int64)
-        self._mat = np.frombuffer(b"".join(r["emb"] for r in rows), np.float16).reshape(len(rows), -1).astype(np.float32)
+        rows = st.q("SELECT id, file_id, emb, eseq FROM chunks WHERE eseq > ? ORDER BY eseq", (self._seq,))
+        need = self._n + len(rows)
+        if need > len(self._ids):
+            cap = max(need, int(len(self._ids) * 1.5), 1024)
+            self._ids = np.resize(self._ids, cap)
+            mat = np.zeros((cap, 384), np.float16)
+            mat[:self._n] = self._mat[:self._n]
+            self._mat = mat
+        for r in rows:
+            i = self._pos.get(r["id"])
+            if i is None:
+                i = self._pos[r["id"]] = self._n
+                self._n += 1
+            self._ids[i] = r["id"]
+            self._mat[i] = np.frombuffer(r["emb"], np.float16)
+            self._seq = r["eseq"]
+
+    def _sims(self, qv: np.ndarray) -> np.ndarray:
+        out = np.empty(self._n, np.float32)
+        for i in range(0, self._n, BLOCK):
+            out[i:i + BLOCK] = self._mat[i:min(i + BLOCK, self._n)].astype(np.float32) @ qv
+        return out
 
     def _keyword(self, terms: list[str]) -> dict[int, float]:
         """조각 id → 키워드 점수(낱말마다 드물수록 높게)."""
         if not terms:
             return {}
-        total = max(self.store.stats()["chunks"], 1)
+        if time.time() - self._total[0] > 20:
+            self._total = (time.time(), max(self.store.q("SELECT count(*) AS n FROM chunks")[0]["n"], 1))
+        total = self._total[1]
         scores: dict[int, float] = {}
         for t in terms:
             if len(t) >= 3:
@@ -177,10 +209,11 @@ class Searcher:
         # 뜻 점수
         vec_scores: dict[int, float] = {}
         qv = None
-        if self.embedder and len(self._ids) and query:
+        if self.embedder and self._n and query:
             qv = self.embedder.encode([query], "query")[0]
-            sims = rescale(self._mat @ qv)
-            top = np.argsort(-sims)[:900 if (kinds or since) else 300]
+            sims = rescale(self._sims(qv))
+            k = min(self._n, 900 if (kinds or since) else 300)
+            top = np.argpartition(-sims, k - 1)[:k]
             vec_scores = {int(self._ids[i]): float(sims[i]) for i in top if sims[i] > 0.2}
 
         kw = self._keyword(flat_terms)
@@ -192,23 +225,23 @@ class Searcher:
             return self._result(query, terms, [], [], self._name_hits(flat_terms, kinds, since), t0)
         if qv is not None:
             missing = [c for c in kw if c not in vec_scores]
-            if missing:
-                pos = {int(c): i for i, c in enumerate(self._ids)}
-                for c in missing:
-                    if c in pos:
-                        vec_scores[c] = float(rescale(self._mat[pos[c]] @ qv))
+            for c in missing:
+                i = self._pos.get(c)
+                if i is not None:
+                    vec_scores[c] = float(rescale(self._mat[i].astype(np.float32) @ qv))
         marks = ",".join("?" * len(cand))
         meta = {r["id"]: r for r in self.store.q(
-            f"SELECT c.id, c.file_id, c.loc, c.text, f.path, f.name, f.kind, f.mtime, f.size FROM chunks c JOIN files f ON f.id = c.file_id "
+            f"SELECT c.id, c.file_id, c.loc, c.text, c.emb IS NOT NULL AS has, f.path, f.name, f.kind, f.mtime, f.size FROM chunks c JOIN files f ON f.id = c.file_id "
             f"WHERE c.id IN ({marks})", list(cand))}
         hits = []
         for cid in cand:
             m = meta.get(cid)
             if m is None or (kinds and m["kind"] not in kinds) or m["mtime"] < since:
                 continue
-            v = max(vec_scores.get(cid, 0.0), 0.0)
+            v = max(vec_scores.get(cid, 0.0), 0.0) if m["has"] else 0.0
             k = kw.get(cid, 0.0) / kw_max
-            score = 0.6 * v + 0.4 * k if qv is not None else k  # 모델이 없으면 키워드 점수만
+            # 모델이 없거나, 아직 뜻 벡터가 안 붙은 조각이면 낱말 점수만으로
+            score = 0.6 * v + 0.4 * k if (qv is not None and m["has"]) else k * (0.8 if qv is not None else 1.0)
             if score < 0.25:
                 continue
             hits.append(Hit(cid, m["file_id"], score, v, k))
@@ -230,6 +263,9 @@ class Searcher:
                 f["snippets"].append({"loc": m["loc"], "text": snippet(m["text"], terms), "score": round(h.score, 3)})
             f["score"] += h.score if len(f["snippets"]) == 1 else h.score * 0.15
         ranked = sorted(files.values(), key=lambda f: -f["score"])
+        favs = {r["path"] for r in self.store.q("SELECT path FROM favs")}
+        for f in ranked:
+            f["fav"] = f["path"] in favs
 
         summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
         return self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)

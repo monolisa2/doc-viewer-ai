@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS files (
   kind TEXT NOT NULL,
   size INTEGER NOT NULL,
   mtime REAL NOT NULL,
-  status TEXT NOT NULL,           -- ok | error
+  status TEXT NOT NULL,           -- ok | error | skip(글자 없는 그림)
   error TEXT,
   indexed_at REAL NOT NULL
 );
@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '', flat TEXT NOT NULL DEFAULT '',
   pinned INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL, updated REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS favs (path TEXT PRIMARY KEY, added REAL NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(flat, content='chunks', content_rowid='id', tokenize='trigram');
 CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
   INSERT INTO chunks_fts(rowid, flat) VALUES (new.id, new.flat);
@@ -68,7 +69,16 @@ class Store:
         self.conn.execute("PRAGMA foreign_keys=ON")
         self.conn.executescript(SCHEMA)
         self.lock = threading.RLock()
-        self.version = 0  # 조각이 바뀔 때마다 올림(검색 쪽 벡터 캐시 갱신용)
+        self.version = 0  # 조각이 바뀔 때마다 올림
+        # eseq: 뜻 벡터를 붙인 차례. 검색 쪽이 "지난번 이후에 붙은 벡터"만 더 읽을 수 있게 한다.
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(chunks)")}
+        if "eseq" not in cols:
+            self.conn.execute("ALTER TABLE chunks ADD COLUMN eseq INTEGER")
+            self.conn.execute("UPDATE chunks SET eseq = id WHERE emb IS NOT NULL")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_eseq ON chunks(eseq)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS chunks_noemb ON chunks(id) WHERE emb IS NULL")
+        self.eseq = self.conn.execute("SELECT coalesce(max(eseq), 0) FROM chunks").fetchone()[0]
+        self.removed = 0  # 지운 조각 수(검색 쪽이 벡터 캐시를 언제 새로 짤지 정하는 데 씀)
 
     def q(self, sql: str, args=()) -> list[sqlite3.Row]:
         with self.lock:
@@ -114,45 +124,72 @@ class Store:
             for i in range(0, len(ids), 500):
                 part = ids[i:i + 500]
                 marks = ",".join("?" * len(part))
-                self.conn.execute(f"DELETE FROM chunks WHERE file_id IN ({marks})", part)
+                self.removed += self.conn.execute(f"DELETE FROM chunks WHERE file_id IN ({marks})", part).rowcount
                 self.conn.execute(f"DELETE FROM files WHERE id IN ({marks})", part)
             self.conn.execute("COMMIT")
             self.version += 1
 
     def save_file(self, path: str, name: str, kind: str, size: int, mtime: float, now: float,
-                  chunks: list[tuple[str | None, str, bytes | None]], error: str | None):
+                  chunks: list[tuple[str | None, str, bytes | None]], error: str | None, status: str | None = None):
         """파일 하나의 색인을 통째로 바꾼다(옛 조각은 지움)."""
         with self.lock:
             self.conn.execute("BEGIN")
             try:
-                self.conn.execute("DELETE FROM chunks WHERE file_id IN (SELECT id FROM files WHERE path = ?)", (path,))
+                self.removed += self.conn.execute("DELETE FROM chunks WHERE file_id IN (SELECT id FROM files WHERE path = ?)", (path,)).rowcount
                 self.conn.execute(
                     "INSERT INTO files(path, name, flat_name, kind, size, mtime, status, error, indexed_at) "
                     "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET name=excluded.name, flat_name=excluded.flat_name, "
                     "kind=excluded.kind, size=excluded.size, mtime=excluded.mtime, status=excluded.status, error=excluded.error, "
                     "indexed_at=excluded.indexed_at",
-                    (path, name, flatten(name), kind, size, mtime, "error" if error else "ok", error, now),
+                    (path, name, flatten(name), kind, size, mtime, status or ("error" if error else "ok"), error, now),
                 )
                 fid = self.conn.execute("SELECT id FROM files WHERE path = ?", (path,)).fetchone()["id"]
-                self.conn.executemany(
-                    "INSERT INTO chunks(file_id, seq, loc, text, flat, emb) VALUES (?,?,?,?,?,?)",
-                    [(fid, i, loc, text, flatten(text), emb) for i, (loc, text, emb) in enumerate(chunks)],
-                )
+                rows = []
+                for i, (loc, text, emb) in enumerate(chunks):
+                    if emb is not None:
+                        self.eseq += 1
+                    rows.append((fid, i, loc, text, flatten(text), emb, self.eseq if emb is not None else None))
+                self.conn.executemany("INSERT INTO chunks(file_id, seq, loc, text, flat, emb, eseq) VALUES (?,?,?,?,?,?,?)", rows)
                 self.conn.execute("COMMIT")
             except Exception:
                 self.conn.execute("ROLLBACK")
                 raise
             self.version += 1
 
-    # ---- 이름으로 찾기
-    def replace_names(self, rows: list[tuple[str, str, int, float]]):
-        """(경로, 이름, 크기, 고친 때) 목록으로 통째로 바꾼다."""
+    # ---- 뜻 벡터(나중에 붙이기)
+    def pending_embs(self, limit: int) -> list[sqlite3.Row]:
+        """아직 뜻 벡터가 없는 조각(최근에 고친 문서 먼저)."""
+        return self.q("SELECT c.id, c.text, f.name FROM chunks c JOIN files f ON f.id = c.file_id WHERE c.emb IS NULL "
+                      "ORDER BY f.mtime DESC, c.id LIMIT ?", (limit,))
+
+    def count_pending(self) -> int:
+        return self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL")[0]["n"]
+
+    def set_embs(self, rows: list[tuple[int, bytes]]):
         with self.lock:
             self.conn.execute("BEGIN")
-            self.conn.execute("DELETE FROM names")
-            self.conn.executemany(
-                "INSERT OR REPLACE INTO names(path, name, flat_name, ext, size, mtime) VALUES (?,?,?,?,?,?)",
-                [(p, n, flatten(n), (n.rsplit(".", 1)[1].lower() if "." in n else ""), sz, mt) for p, n, sz, mt in rows])
+            out = []
+            for cid, emb in rows:
+                self.eseq += 1
+                out.append((emb, self.eseq, cid))
+            self.conn.executemany("UPDATE chunks SET emb = ?, eseq = ? WHERE id = ?", out)
+            self.conn.execute("COMMIT")
+            self.version += 1
+
+    # ---- 이름으로 찾기
+    def replace_names(self, rows: list[tuple[str, str, int, float]]):
+        """(경로, 이름, 크기, 고친 때) 목록에 맞춘다. 바뀐 것만 고쳐 쓴다(파일이 많아도 빠르게)."""
+        with self.lock:
+            old = {r["path"]: (r["size"], r["mtime"]) for r in self.conn.execute("SELECT path, size, mtime FROM names")}
+            new = {p: (n, sz, mt) for p, n, sz, mt in rows}
+            gone = [(p,) for p in old if p not in new]
+            put = [(p, n, flatten(n), (n.rsplit(".", 1)[1].lower() if "." in n else ""), sz, mt)
+                   for p, (n, sz, mt) in new.items() if old.get(p) != (sz, mt)]
+            if not gone and not put:
+                return
+            self.conn.execute("BEGIN")
+            self.conn.executemany("DELETE FROM names WHERE path = ?", gone)
+            self.conn.executemany("INSERT OR REPLACE INTO names(path, name, flat_name, ext, size, mtime) VALUES (?,?,?,?,?,?)", put)
             self.conn.execute("COMMIT")
 
     def find_names(self, query: str, limit: int = 200) -> list[dict]:
@@ -190,11 +227,22 @@ class Store:
     def delete_note(self, note_id: int):
         self.x("DELETE FROM notes WHERE id = ?", (note_id,))
 
+    # ---- 즐겨찾기
+    def set_fav(self, path: str, on: bool, now: float):
+        if on:
+            self.x("INSERT OR IGNORE INTO favs(path, added) VALUES (?, ?)", (path, now))
+        else:
+            self.x("DELETE FROM favs WHERE path = ?", (path,))
+
+    def favs(self) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT f.id, f.path, f.name, f.kind, f.mtime FROM favs v JOIN files f ON f.path = v.path ORDER BY v.added DESC LIMIT 60")]
+
     def stats(self) -> dict:
         r = self.q("SELECT count(*) AS n, sum(status='ok') AS ok, sum(status='error') AS err FROM files")[0]
         c = self.q("SELECT count(*) AS n FROM chunks")[0]
+        e = self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL")[0]
         n = self.q("SELECT count(*) AS n FROM names")[0]
-        return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "names": n["n"] or 0}
+        return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "pending": e["n"] or 0, "names": n["n"] or 0}
 
     def errors(self, limit: int = 200) -> list[dict]:
         return [dict(r) for r in self.q("SELECT path, name, error FROM files WHERE status = 'error' ORDER BY name LIMIT ?", (limit,))]
