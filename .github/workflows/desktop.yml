@@ -63,6 +63,14 @@ jobs:
           $r = Invoke-RestMethod "$base/api/search?q=$q" -Headers $h
           $r.summary | ConvertTo-Json
           if ($r.files.Count -lt 1) { throw "검색 결과가 없습니다" }
+          # 도구: 화면 캡처, 메모, 이름으로 찾기
+          $c = Invoke-RestMethod "$base/api/capture/shot" -Method Post -Headers $h -ContentType "application/json" -Body '{"mode":"full"}'
+          $c | ConvertTo-Json -Depth 3
+          if (-not $c.ok) { Write-Warning "이 빌드 서버에서는 화면을 찍지 못했습니다: $($c.error)" }
+          $n = Invoke-RestMethod "$base/api/note/save" -Method Post -Headers $h -ContentType "application/json" -Body '{"title":"t","body":"b"}'
+          if (-not $n.ok) { throw "메모를 저장하지 못했습니다" }
+          $nm = Invoke-RestMethod "$base/api/names?q=pdf" -Headers $h
+          if ($nm.files.Count -lt 1) { throw "이름으로 찾기 결과가 없습니다" }
           Stop-Process -Id $p.Id -Force
       - name: 설치 파일 만들기
         env:

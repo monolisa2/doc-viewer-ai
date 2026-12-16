@@ -3,7 +3,8 @@
 보안:
 - 127.0.0.1 에만 묶고, Host 머리글이 127.0.0.1/localhost 가 아니면 거절한다(DNS 리바인딩 방지).
 - 모든 API는 실행할 때마다 새로 만드는 토큰(X-Token)이 있어야 한다 → 다른 웹사이트가 몰래 부를 수 없다.
-- 파일 열기는 색인에 들어 있는 경로만 허용한다.
+- 파일 열기는 색인에 들어 있는 경로와 결과 폴더(문서\\모아찾기) 아래만 허용한다.
+- 그림 주소(<img src>)는 머리글을 못 붙이므로 /api/capture/ 의 GET 만 ?k= 토큰을 받는다.
 """
 from __future__ import annotations
 
@@ -14,19 +15,21 @@ import secrets
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
+from .tools import MAX_UPLOAD, Capture, Jobs, ToolError, default_out_dir
 
 UI_DIR = Path(__file__).parent / "ui"
 
 
 class App:
-    def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600):
+    def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600, ui=None, grabber=None):
         self.store = store
         self.embedder = embedder
         self.indexer = Indexer(store, embedder)
@@ -34,6 +37,12 @@ class App:
         self.auto = AutoIndexer(self.indexer, auto_every)
         self.token = secrets.token_urlsafe(24)
         self.pick_folder = pick_folder  # 창에서 폴더 고르기(없으면 화면에서 경로를 직접 입력)
+        self.capture = Capture(self.out_dir, grabber=grabber, ui=ui)
+        self.jobs = Jobs(store.path.parent / "work", self.out_dir)
+        self.hotkeys: list[str] = []    # 등록된 단축키(창 실행 + Windows 에서만)
+
+    def out_dir(self) -> Path:
+        return Path(self.store.get("out_dir") or default_out_dir())
 
     def start_background(self):
         self.auto.start()
@@ -43,6 +52,8 @@ class App:
         return {
             "stats": self.store.stats(), "index": dict(self.indexer.status), "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
+            "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
+            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys,
         }
 
     def add_folder(self, path: str | None) -> dict:
@@ -61,21 +72,30 @@ class App:
         self.store.remove_folder(path)
         return {"ok": True}
 
+    def _may_open(self, path: str) -> bool:
+        if self.store.q("SELECT 1 FROM files WHERE path = ?", (path,)) or self.store.q("SELECT 1 FROM names WHERE path = ?", (path,)):
+            return True
+        try:
+            out, p = self.out_dir().resolve(), Path(path).resolve()
+        except OSError:
+            return False
+        return p == out or out in p.parents
+
     def open_path(self, path: str, reveal: bool) -> dict:
-        if not self.store.q("SELECT 1 FROM files WHERE path = ?", (path,)):
-            return {"ok": False, "error": "색인에 없는 파일입니다."}
+        if not self._may_open(path):
+            return {"ok": False, "error": "열 수 없는 위치입니다."}
         if not os.path.exists(path):
             return {"ok": False, "error": "파일이 옮겨졌거나 지워졌습니다."}
         try:
             if sys.platform == "win32":
                 if reveal:
-                    subprocess.Popen(["explorer", "/select,", path])
+                    subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
                 else:
                     os.startfile(path)  # noqa: S606 - 색인에 있는 사용자 문서만 연다
             elif sys.platform == "darwin":
                 subprocess.Popen(["open", "-R", path] if reveal else ["open", path])
             else:
-                subprocess.Popen(["xdg-open", os.path.dirname(path) if reveal else path])
+                subprocess.Popen(["xdg-open", os.path.dirname(path) if reveal else path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             return {"ok": False, "error": "파일을 열지 못했습니다."}
         return {"ok": True}
@@ -111,8 +131,20 @@ def make_handler(app: App):
             host = (self.headers.get("Host") or "").split(":")[0]
             return host in ("127.0.0.1", "localhost")
 
-        def _authed(self) -> bool:
-            return secrets.compare_digest(self.headers.get("X-Token") or "", app.token)
+        def _authed(self, u=None) -> bool:
+            if secrets.compare_digest(self.headers.get("X-Token") or "", app.token):
+                return True
+            if u is not None and self.command == "GET" and u.path.startswith("/api/capture/"):
+                return secrets.compare_digest((parse_qs(u.query).get("k") or [""])[0], app.token)
+            return False
+
+        def _raw(self, limit: int) -> bytes | None:
+            """본문을 통째로 읽는다. 너무 크면 연결을 끊고 None."""
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > limit:
+                self.close_connection = True
+                return None
+            return self.rfile.read(n)
 
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
@@ -129,11 +161,29 @@ def make_handler(app: App):
                 return self._json({"error": "forbidden"}, 403)
             u = urlparse(self.path)
             if u.path.startswith("/api/"):
-                if not self._authed():
+                if not self._authed(u):
                     return self._json({"error": "unauthorized"}, 401)
                 q = parse_qs(u.query)
+                one = lambda k: (q.get(k) or [""])[0]  # noqa: E731
                 if u.path == "/api/status":
                     return self._json(app.status())
+                if u.path == "/api/names":
+                    return self._json({"files": app.store.find_names(one("q")[:200])})
+                if u.path == "/api/notes":
+                    return self._json({"notes": app.store.notes(one("q")[:200])})
+                if u.path == "/api/note":
+                    n = app.store.note(int(one("id"))) if one("id").isdigit() else None
+                    return self._json({"ok": bool(n), "note": n})
+                if u.path == "/api/capture/list":
+                    return self._json({"items": app.capture.list(), "version": app.capture.version})
+                if u.path == "/api/capture/file":
+                    p = app.capture.path_of(one("name"))
+                    if not p:
+                        return self._json({"error": "not found"}, 404)
+                    return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+                if u.path == "/api/capture/pending":
+                    data = app.capture.pending_png()
+                    return self._send(200, data, "image/png") if data else self._json({"error": "not found"}, 404)
                 if u.path == "/api/search":
                     kind = (q.get("kind") or [""])[0] or None
                     return self._json(app.searcher.search((q.get("q") or [""])[0][:300], kind))
@@ -154,7 +204,7 @@ def make_handler(app: App):
             if not str(f).startswith(str(UI_DIR.resolve()) + os.sep) or not f.is_file():
                 return self._json({"error": "not found"}, 404)
             data = f.read_bytes()
-            if rel == "index.html":
+            if rel.endswith(".html"):
                 # 화면을 연 쪽에만 토큰을 준다(시작 주소의 ?k= 가 맞을 때).
                 k = (parse_qs(u.query).get("k") or [""])[0]
                 if not secrets.compare_digest(k, app.token):
@@ -171,7 +221,56 @@ def make_handler(app: App):
             if not self._authed():
                 return self._json({"error": "unauthorized"}, 401)
             u = urlparse(self.path)
+            q = parse_qs(u.query)
+            # 본문이 파일인 것들
+            if u.path == "/api/job/upload":
+                n = int(self.headers.get("Content-Length") or 0)
+                if n < 0 or n > MAX_UPLOAD:
+                    self.close_connection = True
+                    return self._json({"ok": False, "error": "파일이 너무 큽니다(1GB까지)."}, 413)
+                try:
+                    return self._json(app.jobs.upload((q.get("job") or [""])[0], unquote(self.headers.get("X-Name") or "파일"),
+                                                      unquote(self.headers.get("X-Rel") or ""), self.rfile, n))
+                except ToolError as e:
+                    self.close_connection = True
+                    return self._json({"ok": False, "error": str(e)}, 400)
+            if u.path == "/api/capture/save":
+                data = self._raw(80 * 1024 * 1024)
+                if data is None:
+                    return self._json({"ok": False, "error": "그림이 너무 큽니다."}, 413)
+                try:
+                    return self._json({"ok": True, "item": app.capture.save_png(data, (q.get("name") or [None])[0])})
+                except ToolError as e:
+                    return self._json({"ok": False, "error": str(e)}, 400)
             b = self._body()
+            if u.path == "/api/capture/shot":
+                return self._json(app.capture.shot("region" if b.get("mode") == "region" else "full", _num(b.get("delay"))))
+            if u.path == "/api/capture/crop":
+                return self._json(app.capture.crop(_num(b.get("x")), _num(b.get("y")), _num(b.get("w")), _num(b.get("h")), bool(b.get("cancel"))))
+            if u.path == "/api/capture/delete":
+                return self._json({"ok": app.capture.delete(str(b.get("name") or ""))})
+            if u.path == "/api/capture/copy":
+                return self._json({"ok": app.capture.copy(str(b.get("name") or ""))})
+            if u.path == "/api/record/start":
+                return self._json(app.capture.record_start(_num(b.get("seconds")) or 10))
+            if u.path == "/api/record/stop":
+                return self._json(app.capture.record_stop())
+            if u.path == "/api/job/new":
+                return self._json({"ok": True, "job": app.jobs.new()})
+            if u.path == "/api/job/run":
+                opts = b.get("opts") if isinstance(b.get("opts"), dict) else {}
+                return self._json(app.jobs.run(str(b.get("job") or ""), str(b.get("op") or ""), opts))
+            if u.path == "/api/note/save":
+                nid = b.get("id") if isinstance(b.get("id"), int) else None
+                nid = app.store.save_note(nid, str(b.get("title") or "")[:200], str(b.get("body") or "")[:200_000], bool(b.get("pinned")), time.time())
+                return self._json({"ok": True, "id": nid})
+            if u.path == "/api/note/delete":
+                if isinstance(b.get("id"), int):
+                    app.store.delete_note(b["id"])
+                return self._json({"ok": True})
+            if u.path == "/api/outdir/open":
+                app.out_dir().mkdir(parents=True, exist_ok=True)
+                return self._json(app.open_path(str(app.out_dir()), False))
             if u.path == "/api/folders/add":
                 return self._json(app.add_folder(b.get("path")))
             if u.path == "/api/folders/remove":
@@ -184,6 +283,14 @@ def make_handler(app: App):
             return self._json({"error": "not found"}, 404)
 
     return Handler
+
+
+def _num(v) -> float:
+    try:
+        f = float(v)
+        return f if f == f and abs(f) < 1e6 else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def serve(app: App, port: int = 0) -> tuple[ThreadingHTTPServer, str]:

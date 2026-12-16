@@ -39,7 +39,7 @@ def model_dir() -> Path | None:
     return None
 
 
-def build(pick_folder=None) -> App:
+def build(pick_folder=None, ui=None) -> App:
     store = Store(data_dir() / "index.db")
     embedder = None
     md = model_dir()
@@ -50,7 +50,59 @@ def build(pick_folder=None) -> App:
         except Exception as e:  # 모델이 없어도 키워드 검색은 된다
             if sys.stderr:
                 print(f"[moafinder] 뜻 검색 모델을 불러오지 못했습니다: {type(e).__name__}", file=sys.stderr)
-    return App(store, embedder, pick_folder=pick_folder)
+    return App(store, embedder, pick_folder=pick_folder, ui=ui)
+
+
+class WindowUI:
+    """캡처할 때 창을 숨기고, 영역 선택 창(화면 전체를 덮는 창)을 띄운다."""
+
+    def __init__(self, webview):
+        self.webview = webview
+        self.main = None
+        self.over = None
+        self.overlay_url = ""
+
+    def hide(self):
+        if self.main:
+            self.main.hide()
+
+    def show(self):
+        if self.main:
+            self.main.show()
+
+    def overlay(self):
+        self.over = self.webview.create_window("영역 선택", self.overlay_url, fullscreen=True, frameless=True, on_top=True, easy_drag=False)
+
+    def close_overlay(self):
+        over, self.over = self.over, None
+        if over:  # 요청을 보낸 창을 바로 닫으면 응답이 끊기므로 조금 뒤에 닫는다
+            threading.Timer(0.15, over.destroy).start()
+
+
+def start_hotkeys(actions: list[tuple[int, str, object]]) -> list[str]:
+    """Ctrl+Alt+글쇠 전역 단축키(Windows). 등록된 것의 이름을 돌려준다."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    done: list[str] = []
+    ready = threading.Event()
+
+    def loop():
+        user32 = ctypes.windll.user32
+        for i, (vk, label, _) in enumerate(actions):
+            if user32.RegisterHotKey(None, i + 1, 0x0001 | 0x0002 | 0x4000, vk):  # ALT | CONTROL | NOREPEAT
+                done.append(label)
+        ready.set()
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312 and 1 <= msg.wParam <= len(actions):  # WM_HOTKEY
+                threading.Thread(target=actions[msg.wParam - 1][2], daemon=True).start()
+
+    threading.Thread(target=loop, daemon=True).start()
+    ready.wait(2)
+    return done
 
 
 def main(argv=None) -> int:
@@ -88,9 +140,20 @@ def main(argv=None) -> int:
         res = win.create_file_dialog(webview.FOLDER_DIALOG)
         return res[0] if res else None
 
-    app = build(pick_folder)
+    ui = WindowUI(webview)
+    app = build(pick_folder, ui)
     _, url = serve(app, args.port)
-    holder["win"] = webview.create_window("모아찾기", url, width=1240, height=820, min_size=(820, 560))
+    ui.overlay_url = url.replace("/?k=", "/overlay.html?k=")
+    holder["win"] = ui.main = webview.create_window("모아찾기", url, width=1280, height=840, min_size=(860, 580))
+    try:
+        cap = app.capture
+        app.hotkeys = start_hotkeys([
+            (ord("A"), "Ctrl+Alt+A 영역 캡처", lambda: cap.shot("region")),
+            (ord("S"), "Ctrl+Alt+S 전체 캡처", lambda: cap.shot("full")),
+            (ord("R"), "Ctrl+Alt+R 녹화 멈춤", cap.record_stop),
+        ])
+    except Exception:
+        app.hotkeys = []
     threading.Timer(0.5, app.start_background).start()
     webview.start()
     return 0

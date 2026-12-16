@@ -15,6 +15,7 @@ from .extract import ReadError, file_type, read
 from .store import Store
 
 MAX_FILE = 100 * 1024 * 1024
+MAX_NAMES = 500_000  # 이름 색인에 담는 파일 수 한도
 CHUNK = 500
 OVERLAP = 80
 # 사용자 문서가 아닌 폴더는 건너뛴다.
@@ -58,8 +59,8 @@ class Indexer:
         self.stop_flag = threading.Event()
         self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0}
 
-    # 폴더 아래의 지원 형식 파일(숨김·시스템 폴더 제외)
-    def walk(self, folders: list[str]):
+    # 폴더 아래의 파일(숨김·시스템 폴더 제외). every=True 면 문서가 아닌 파일도 준다(이름으로 찾기용).
+    def walk(self, folders: list[str], every: bool = False):
         for root in folders:
             if not os.path.isdir(root):
                 continue
@@ -69,7 +70,7 @@ class Indexer:
                     if fn.startswith("~$"):  # 오피스 임시 파일
                         continue
                     p = Path(dirpath) / fn
-                    if file_type(p):
+                    if every or file_type(p):
                         yield p
 
     def run(self) -> bool:
@@ -83,10 +84,15 @@ class Indexer:
             known = self.store.known()
             seen: set[str] = set()
             todo: list[tuple[Path, int, float]] = []
-            for p in self.walk(self.store.folders()):
+            names: list[tuple[str, str, int, float]] = []
+            for p in self.walk(self.store.folders(), every=True):
                 try:
                     s = p.stat()
                 except OSError:
+                    continue
+                if len(names) < MAX_NAMES:
+                    names.append((str(p), p.name, s.st_size, s.st_mtime))
+                if not file_type(p):
                     continue
                 key = str(p)
                 seen.add(key)
@@ -96,6 +102,7 @@ class Indexer:
                 if old and old[1] == s.st_size and abs(old[2] - s.st_mtime) < 1e-3:
                     continue
                 todo.append((p, s.st_size, s.st_mtime))
+            self.store.replace_names(names)
             gone = [v[0] for k, v in known.items() if k not in seen]
             self.store.delete_files(gone)
             # 최근에 고친 파일부터 읽는다(먼저 찾을 가능성이 높음).

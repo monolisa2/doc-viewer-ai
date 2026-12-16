@@ -15,7 +15,9 @@
   const FILTERS = [["", "전체"], ["hwp", "한글(HWP)"], ["hwpx", "한글(HWPX)"], ["pdf", "PDF"], ["docx", "워드"], ["xlsx", "엑셀"], ["pptx", "파워포인트"], ["txt", "텍스트"]];
   const EXAMPLES = ["계약 기간이 언제까지야?", "연차 휴가는 며칠", "올해 부서별 예산", "지난 회의에서 정한 것"];
 
-  let state = { kind: "", terms: [], status: null, sel: null, lastQuery: "" };
+  let state = { kind: "", mode: "content", terms: [], status: null, sel: null, lastQuery: "" };
+  const fmtSize = (n) => n < 1024 ? `${n}B` : n < 1048576 ? `${(n / 1024).toFixed(0)}KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)}MB` : `${(n / 1073741824).toFixed(2)}GB`;
+  const hooks = { status: [], show: [] };
 
   // 낱말 강조: 글자 사이 공백을 허용해 "2026년"이 "2026 년"에도 걸리게 한다.
   function highlight(text, terms) {
@@ -38,10 +40,19 @@
   document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
   function show(view) {
     document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
-    $("view-find").hidden = view !== "find";
-    $("view-folders").hidden = view !== "folders";
+    document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
     if (view === "find") $("q").focus();
+    hooks.show.forEach((f) => f(view));
   }
+  $("modes").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    state.mode = b.dataset.mode;
+    $("modes").querySelectorAll("button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-checked", x === b); });
+    $("kinds").hidden = state.mode === "name";
+    $("q").placeholder = state.mode === "name" ? "파일 이름의 일부를 적어 보세요. 예: 견적서 2026" : "예: 용역 계약 기간이 언제까지야?";
+    $("hero-sub").textContent = state.mode === "name" ? "고른 폴더 안의 모든 파일을 이름으로 바로 찾아요. 사진·압축 파일도 됩니다." : "문서 안의 내용까지 찾아서 정리해 드려요. 문장으로 물어봐도 됩니다.";
+    if (state.lastQuery) search(state.lastQuery); else $("q").focus();
+  });
 
   // ───────── 찾기
   $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("");
@@ -73,13 +84,44 @@
     $("view-find").classList.add("searched");
     $("onboard").hidden = true;
     $("results").hidden = false;
-    $("summary").hidden = true; $("nameHits").hidden = true; $("resultMeta").textContent = "";
+    $("summary").hidden = true; $("nameHits").hidden = true; $("noteHits").hidden = true; $("resultMeta").textContent = "";
     $("fileList").innerHTML = `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`;
     closePreview();
-    const r = await api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}`);
+    if (state.mode === "name") {
+      const r = await api(`/api/names?q=${encodeURIComponent(q)}`);
+      if (mine === seq) renderNames(q, r.files || []);
+      return;
+    }
+    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
     if (mine !== seq) return; // 더 새 검색이 있으면 버린다
     state.terms = r.terms || [];
     render(r);
+    const nl = $("noteHitList"); nl.innerHTML = "";
+    (n.notes || []).slice(0, 5).forEach((x) => {
+      const el = document.createElement("div"); el.className = "name-hit card";
+      el.innerHTML = `<span class="badge k-note">메모</span><span class="file-name">${esc(x.title || x.head.split("\n")[0] || "제목 없음")}</span><span class="file-date">${fmtDate(x.updated)}</span>`;
+      el.addEventListener("click", () => { show("notes"); window.Moa.openNote?.(x.id); });
+      nl.appendChild(el);
+    });
+    $("noteHits").hidden = !(n.notes || []).length;
+  }
+
+  // 이름으로 찾기: 내용은 보지 않고 파일 이름만 본다(문서가 아닌 파일도 나온다).
+  function renderNames(q, files) {
+    const terms = q.split(/\s+/).filter(Boolean);
+    const list = $("fileList"); list.innerHTML = "";
+    if (!files.length) list.innerHTML = `<div class="no-result"><strong>그런 이름의 파일이 없어요</strong>낱말을 줄이거나, ‘내 폴더’에 찾을 폴더가 들어 있는지 확인해 주세요.</div>`;
+    files.forEach((f) => {
+      const el = document.createElement("div"); el.className = "name-row card"; el.setAttribute("data-testid", "name-row");
+      el.innerHTML = `<span class="badge k-${esc(KIND[f.ext] ? f.ext : "txt")}">${esc((f.ext || "파일").toUpperCase().slice(0, 5))}</span>
+        <div class="name-main"><div class="file-name">${highlight(f.name, terms)}</div><div class="file-path" title="${esc(f.path)}">&lrm;${esc(folderOf(f.path))}</div></div>
+        <span class="file-date">${fmtSize(f.size)} · ${fmtDate(f.mtime)}</span>
+        <button class="btn small primary" data-act="open">열기</button><button class="btn small" data-act="reveal">폴더에서 보기</button>`;
+      el.addEventListener("click", (e) => { const act = e.target.closest("[data-act]")?.dataset.act; if (act) openFile(f.path, act === "reveal"); });
+      el.addEventListener("dblclick", () => openFile(f.path, false));
+      list.appendChild(el);
+    });
+    $("resultMeta").textContent = files.length ? `파일 ${files.length}개${files.length >= 200 ? " (처음 200개만 보여 줘요)" : ""}` : "";
   }
 
   function render(r) {
@@ -163,8 +205,8 @@
   $("pvOpen").addEventListener("click", () => state.sel && openFile(state.sel.path, false));
   $("pvReveal").addEventListener("click", () => state.sel && openFile(state.sel.path, true));
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { if (!$("preview").hidden) closePreview(); else { $("q").value = ""; reset(); $("q").focus(); } }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); show("find"); $("q").select(); }
+    if (e.key === "Escape" && !$("view-find").hidden) { if (!$("preview").hidden) closePreview(); else { $("q").value = ""; reset(); $("q").focus(); } }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") { e.preventDefault(); show("find"); $("q").select(); }
   });
 
   // ───────── 내 폴더
@@ -229,6 +271,7 @@
     }
     refreshOnboard();
     refreshRecent(st.ok);
+    hooks.status.forEach((f) => f(s));
     return s;
   }
 
@@ -249,9 +292,15 @@
     $("recent").hidden = !(r.files || []).length;
   }
 
-  // 색인 중에는 자주, 아닐 때는 가끔 상태를 본다.
+  window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh };
+
+  // 색인·녹화·영역 선택 중에는 자주, 아닐 때는 가끔 상태를 본다.
   (async function loop() {
-    try { const s = await refresh(); setTimeout(loop, s.index.running ? 800 : 5000); } catch { setTimeout(loop, 3000); }
+    try {
+      const s = await refresh();
+      const busy = s.index.running || s.capture.rec.running || s.capture.rec.saving || s.capture.pending;
+      setTimeout(loop, busy ? 700 : document.querySelector("#view-capture:not([hidden])") ? 1500 : 5000);
+    } catch { setTimeout(loop, 3000); }
   })();
   $("q").focus();
 })();
