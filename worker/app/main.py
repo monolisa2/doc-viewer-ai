@@ -11,6 +11,7 @@ from psycopg.rows import dict_row
 from . import config
 from .errors import UserFacingError
 from .pipeline import process
+from . import conversions
 from .storage import get_storage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -91,8 +92,10 @@ def main():
                 while not _stop:
                     if time.monotonic() - last_recover > 60:
                         conn.execute(RECOVER_SQL, {"max": config.MAX_ATTEMPTS, "mins": config.STUCK_AFTER_MIN})
+                        conversions.housekeeping(conn)
                         last_recover = time.monotonic()
-                    if not run_once(conn):
+                    # 변환은 금방 끝나므로 문서 처리보다 먼저 집는다(사용자가 화면에서 기다리고 있음).
+                    if not conversions.run_once(conn) and not run_once(conn):
                         time.sleep(config.POLL_INTERVAL_SEC)
         except psycopg.errors.UndefinedTable:
             log.info("waiting for database migrations (web applies them on start)")
