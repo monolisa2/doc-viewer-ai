@@ -37,6 +37,8 @@ export const env = {
   // LLM: LLM_PROVIDER 한 줄로 anthropic(Claude) / gemini(Google, 무료 등급 가능) / mock 을 바꾼다.
   llmProvider: llmProvider(),
   llmModel: llmModel(),
+  // 화면 안내(시작·개인정보 화면)에 쓰는 공급자 이름
+  llmProviderLabel: { anthropic: "Anthropic Claude", gemini: "Google Gemini", mock: "외부 전송 없음(시험용)" }[llmProvider()],
   llmEffort: (process.env.LLM_EFFORT || "medium") as "low" | "medium" | "high",
   llmFallbacks: process.env.LLM_FALLBACKS ?? "default",
   llmMaxRetries: num(process.env.LLM_MAX_RETRIES, 5), // gemini: 429·503 에 다시 보낼 횟수

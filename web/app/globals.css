@@ -124,6 +124,7 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .hl-layer { position: absolute; inset: 0; pointer-events: none; }
 .hl { position: absolute; background: rgba(255, 213, 0, .42); border-radius: 2px; mix-blend-mode: multiply; }
 .hl.current { background: rgba(255, 145, 0, .55); box-shadow: 0 0 0 2px #f08c00; }
+.viewer-mtitle { display: none; }
 .side-pane { overflow: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .side-pane h2 { margin: 0 0 6px; font-size: 18px; word-break: break-all; line-height: 1.4; }
 .summary-list { margin: 0; padding-left: 18px; }
@@ -154,6 +155,9 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
 .chat-main { min-height: calc(100vh - 84px); display: flex; flex-direction: column; }
 .chat-main .chat { flex: 1; }
 .chat-main .chat-form { margin-top: auto; background: #fff; }
+.chat-side-bar { display: flex; flex-direction: column; gap: 8px; }
+.chat-side-bar .new-conv { width: 100%; justify-content: center; }
+.side-toggle { display: none; }
 .side-title { font-size: 13px; margin: 16px 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .3px; }
 .conv-list { display: flex; flex-direction: column; gap: 2px; }
 .conv-item { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 2px; }
@@ -173,6 +177,7 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
 
 @media (hover: none) {
   .conv-actions { opacity: 1; }
+  .conv-actions .icon-btn { min-width: 38px; min-height: 38px; font-size: 15px; } /* 손가락으로 누르기 쉽게 */
 }
 @media (max-width: 860px) {
   .header { padding: 8px 12px; gap: 10px; }
@@ -180,7 +185,11 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
   .header .who .email { display: none; }
   .container { padding: 14px; }
   .viewer-layout { grid-template-columns: 1fr; height: auto; padding: 10px; gap: 10px; }
-  .viewer-pane { height: 78vh; }
+  .viewer-pane { height: 72vh; }
+  .viewer-mtitle { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 15px; }
+  .viewer-mtitle b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .viewer-mtitle a { white-space: nowrap; }
+  .side-pane { scroll-margin-top: 60px; }
   .thumbs, .thumbs-toggle { display: none !important; }
   .viewer-toolbar { gap: 4px; padding: 6px; }
   .viewer-toolbar button, .viewer-toolbar .btn { padding: 4px 8px; font-size: 13px; min-width: 0; }
@@ -190,9 +199,17 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
   .findbox { order: 10; flex: 1 1 100%; }
   .findbox input { flex: 1; width: auto; min-width: 0; }
   .tb-right { margin-left: auto; }
-  .chat-layout { grid-template-columns: 1fr; padding: 10px; }
-  .chat-side { position: static; max-height: none; }
+  .chat-layout { grid-template-columns: minmax(0, 1fr); padding: 10px; gap: 10px; }
+  .chat-side { position: static; max-height: none; padding: 10px; }
   .chat-main { min-height: 60vh; }
+  /* 좁은 화면: 새 대화·지난 대화·문서 선택을 한 줄 버튼으로, 목록은 누를 때만 펼친다 */
+  .chat-side-bar { flex-direction: row; flex-wrap: wrap; }
+  .chat-side-bar .new-conv { width: auto; flex: 0 0 auto; }
+  .side-toggle { display: inline-flex; flex: 1 1 0; min-width: 0; justify-content: center; white-space: nowrap; }
+  .side-toggle.on { background: var(--accent-weak); border-color: #c9d6fb; }
+  .side-section { display: none; }
+  .side-section.open { display: block; max-height: 55vh; overflow: auto; }
+  .side-section .side-title { margin-top: 12px; }
   .upload-row { grid-template-columns: minmax(0, 1fr) 90px 40px; }
   .grid { grid-template-columns: 1fr; }
 }
@@ -241,6 +258,7 @@ a.chip:hover { background: var(--accent-weak); border-color: #c9d6fb; text-decor
   .landing-hero .lead { font-size: 17px; }
   .features { grid-template-columns: 1fr; margin-top: 36px; }
   .dev-login { flex-direction: column; }
-  .stat-grid { grid-template-columns: 1fr; }
+  .stat b { font-size: 18px; }
+  .stat { padding: 8px 10px; }
   .cite-pop { display: none !important; }
 }

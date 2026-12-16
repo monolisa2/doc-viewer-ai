@@ -71,7 +71,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ n
         </div>
       </section>
       <p className="muted fineprint">
-        올린 문서의 내용은 검색과 답변 생성을 위해 외부 AI API(Anthropic Claude{env.embeddingProvider === "local" ? "" : ", 임베딩 API"})로 전송됩니다.
+        {env.llmProvider === "mock"
+          ? "시험용 설정이라 문서 내용을 외부 AI로 보내지 않습니다."
+          : `요약과 답변을 만들기 위해 문서 내용 일부가 외부 AI API(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : ", 임베딩 API"})로 전송됩니다.`}
         <br />
         <Link href="/privacy">개인정보 처리방침</Link> · <Link href="/terms">이용약관</Link>
       </p>
