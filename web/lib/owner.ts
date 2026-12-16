@@ -39,7 +39,7 @@ export async function getOwner(create: boolean): Promise<Owner | null> {
 /** WHERE 절에 넣을 주인 조건. */
 export const ownerCond = (o: Owner) => (o.kind === "user" ? sql`user_id = ${o.id}` : sql`guest_id = ${o.id}`);
 
-/** 비회원 한도에 쓰는 키: 프록시(Caddy)가 붙여 준 접속 IP가 있으면 IP, 없으면 비회원 ID. */
+/** 비회원 한도에 쓰는 키: 접속 IP(Caddy 또는 Next 서버가 붙인 X-Forwarded-For 첫 값), 없으면 비회원 ID. */
 export async function guestUsageKey(o: Owner) {
   const h = await headers();
   const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim();
