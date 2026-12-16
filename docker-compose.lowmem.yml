@@ -1,0 +1,40 @@
+# 저사양 프로필(메모리 8GB 노트북, Docker Desktop + WSL2 memory=5GB 기준).
+# 컨테이너마다 메모리 상한을 두어 합계 3.0GB(터널 포함 3.2GB, 리랭킹을 켜면 4.2GB)에 맞춘다. 실측값은 README "8GB 노트북을 서버로 쓰기".
+#   docker compose -f docker-compose.yml -f docker-compose.lowmem.yml up -d --build
+# 또는 .env 에 COMPOSE_FILE=docker-compose.yml:docker-compose.lowmem.yml (+ COMPOSE_PATH_SEPARATOR=:) 를 넣고 docker compose up -d
+#
+# 켜고 끄기(.env, 기본은 둘 다 꺼짐):
+#   OCR_ENABLED=1        스캔 PDF 글자 인식. 변환기 상한 안에서 돈다(쪽마다 따로 실행)
+#   RERANK_PROVIDER=local 검색 재정렬. embed 가 약 0.9GB 더 쓰므로 EMBED_MEM_LIMIT=2g 도 함께 올린다
+# 상한을 바꾸려면 *_MEM_LIMIT 변수(.env)로.
+services:
+  db:
+    # 작은 서버용 Postgres 설정(기본 shared_buffers 128MB, 연결 수를 줄여 연결당 메모리 절약)
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=8MB",
+              "-c", "maintenance_work_mem=64MB", "-c", "max_connections=40", "-c", "effective_cache_size=256MB"]
+    mem_limit: ${DB_MEM_LIMIT:-384m}
+
+  embed:
+    environment:
+      RERANK_PROVIDER: ${RERANK_PROVIDER:-off}   # off 면 재정렬 모델을 메모리에 올리지 않는다
+      RERANK_THREADS: ${RERANK_THREADS:-2}
+      EMBED_THREADS: ${EMBED_THREADS:-2}
+    mem_limit: ${EMBED_MEM_LIMIT:-1g}
+
+  converter:
+    environment:
+      JOBS_DIR: /data/jobs
+      OMP_THREAD_LIMIT: "1"
+    mem_limit: ${CONVERTER_MEM_LIMIT:-1g}
+
+  worker:
+    environment:
+      OCR_ENABLED: ${OCR_ENABLED:-0}
+      OCR_DPI: ${OCR_DPI:-300}
+    mem_limit: ${WORKER_MEM_LIMIT:-256m}
+
+  web:
+    environment:
+      RERANK_PROVIDER: ${RERANK_PROVIDER:-off}
+      NODE_OPTIONS: --max-old-space-size=256
+    mem_limit: ${WEB_MEM_LIMIT:-384m}

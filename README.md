@@ -15,7 +15,7 @@
    설치 중 "Use WSL 2" 항목은 켜 둔 채로 진행합니다. 재부팅하라고 하면 재부팅합니다.
 2. Docker Desktop을 실행하고, 왼쪽 아래가 초록색 **Engine running**이 될 때까지 기다립니다.
    처음 실행 때 WSL 업데이트를 하라고 하면 안내대로 합니다.
-3. 메모리: 이 서비스는 4GB 이상 쓰므로, PC 메모리가 8GB면 다른 프로그램을 줄여 둡니다.
+3. 메모리: PC 메모리가 8GB라면 아래 [8GB 노트북을 서버로 쓰기](#8gb-노트북을-서버로-쓰기-docker-desktop--wsl2-cloudflare-tunnel)대로 WSL 메모리를 5GB로 정하고 저사양 프로필을 켭니다(실측 대기 약 0.7GB, 사용 중 최대 약 1.5GB).
 4. PowerShell에서 확인합니다. 버전 숫자가 나오면 됩니다.
 
 ```powershell
@@ -99,6 +99,151 @@ docker compose ps
 - `port is already allocated`: 다른 프로그램이 3000번을 씁니다. `.env`에 `WEB_PORT=3001`을 넣고 다시 켠 뒤 `http://localhost:3001`로 엽니다(이때 `AUTH_URL=http://localhost:3001`도 함께).
 - `.env`를 메모장으로 저장할 때 이름이 `.env.txt`가 되지 않게 합니다(`dir` 명령으로 확인).
 
+## 8GB 노트북을 서버로 쓰기 (Docker Desktop + WSL2, Cloudflare Tunnel)
+
+메모리 8GB인 Windows 노트북 한 대로 서비스를 열어 두는 방법입니다. 순서는 세 단계입니다.
+
+1. WSL2가 쓸 메모리를 5GB로 묶습니다.
+2. **저사양 프로필**(`docker-compose.lowmem.yml`)로 컨테이너마다 메모리 상한을 둡니다.
+3. 외부 공개는 **Cloudflare Tunnel**(무료)로 합니다. 공유기 포트를 열거나 고정 IP, 인증서를 준비할 필요가 없습니다.
+
+### 1. WSL2 메모리를 5GB로 제한 (.wslconfig)
+
+Docker Desktop(WSL2)은 기본으로 PC 메모리의 절반 이상을 가져가고 잘 돌려주지 않습니다. 5GB로 묶어 Windows가 3GB를 쓰게 합니다.
+PowerShell에서 메모장으로 엽니다(없으면 새로 만들어집니다).
+
+```powershell
+notepad "$env:USERPROFILE\.wslconfig"
+```
+
+아래 내용을 넣고 저장합니다. 파일 이름이 `.wslconfig.txt`가 되지 않게 주의하세요.
+
+```ini
+[wsl2]
+memory=5GB
+processors=4
+swap=4GB
+```
+
+그다음 WSL을 껐다 켭니다. Docker Desktop을 종료한 뒤 아래 명령을 실행하고, Docker Desktop을 다시 실행합니다.
+
+```powershell
+wsl --shutdown
+```
+
+Docker Desktop → Settings → Resources에 WSL 메모리가 약 5GB로 보이면 됩니다.
+`docker info`의 `Total Memory`로도 확인할 수 있습니다.
+
+### 2. 저사양 프로필 켜기
+
+`.env`에 아래 두 줄을 넣습니다. 이후로는 `docker compose up -d --build` 같은 평소 명령이 저사양 프로필로 돕니다.
+`COMPOSE_PATH_SEPARATOR=:`는 Windows에서도 `:`로 파일을 구분하게 하는 줄이라 그대로 둡니다.
+
+```
+COMPOSE_PATH_SEPARATOR=:
+COMPOSE_FILE=docker-compose.yml:docker-compose.lowmem.yml
+```
+
+저사양 프로필이 하는 일:
+
+| 서비스 | 메모리 상한(기본) | 그 밖의 설정 |
+|---|---|---|
+| db (Postgres) | 384MB | `shared_buffers=128MB`, 연결 40개 |
+| embed (임베딩) | 1GB | 리랭킹을 켜면 2GB로(`EMBED_MEM_LIMIT=2g`) |
+| converter (LibreOffice·rhwp·OCR) | 1GB | OCR 스레드 1개 |
+| worker | 256MB | |
+| web (Next.js) | 384MB | Node 힙 256MB |
+| cloudflared(터널을 쓸 때) | 128MB | |
+| **합계** | **3.0GB**(터널 포함 3.2GB) | 리랭킹을 켜면 4.2GB |
+
+무거운 기능 두 가지는 **기본으로 꺼져 있고**, `.env`에서 켭니다. 바꾼 뒤에는 `docker compose up -d --force-recreate`로 반영합니다.
+
+| 기능 | 켜는 방법 | 메모리 영향(실측) |
+|---|---|---|
+| 스캔 PDF 글자 인식(OCR) | `OCR_ENABLED=1` | 쪽마다 tesseract를 잠깐 띄웁니다. 변환기 최대 약 0.5GB로 상한 1GB 안입니다. 상시 사용량은 늘지 않습니다 |
+| 검색 재정렬(리랭킹) | `RERANK_PROVIDER=local`과 `EMBED_MEM_LIMIT=2g` | embed가 상시 **약 0.9GB 더** 씁니다(0.6GB에서 1.5GB로). 질문마다 약 3초가 더 걸립니다 |
+
+상한은 `DB_MEM_LIMIT`, `EMBED_MEM_LIMIT`, `CONVERTER_MEM_LIMIT`, `WORKER_MEM_LIMIT`, `WEB_MEM_LIMIT`로 바꿉니다.
+
+### 실제 측정한 메모리 사용량
+
+이 저장소의 개발 환경(Linux, Docker 29)에서 저사양 프로필 그대로 측정했습니다.
+- 측정 작업: 샘플 문서 7개(20쪽 PDF, HWP, HWPX, DOCX, XLSX, 스캔 PDF 등) 올리기·처리, 질문 25개(Gemini), 파일 변환 29건
+- 측정 방법: `docker stats`를 1~2초마다 기록. 파일 캐시는 빼고 셌습니다.
+
+| 상태 | db | embed | converter | worker | web | 합계 |
+|---|---|---|---|---|---|---|
+| 기본 프로필, 켜 두고 대기 | 23MB | 601MB | 12MB | 47MB | 51MB | **약 0.73GB** |
+| 기본 프로필, 위 작업 중 최대 | 71MB | 718MB | 549MB(LibreOffice 변환) | 66MB | 70MB | **약 1.5GB**(서비스별 최대의 합) |
+| OCR·리랭킹 켬, 대기 | 23MB | 1,509MB | 11MB | 47MB | 49MB | **약 1.6GB** |
+| OCR·리랭킹 켬, 위 작업 중 최대 | 28MB | 1,744MB | 164MB(OCR) | 47MB | 69MB | **약 2.1GB**(서비스별 최대의 합) |
+
+- 위 작업을 하는 동안 **메모리 부족 종료(OOM)는 0건**이었고, 컨테이너가 다시 시작되지도 않았습니다. 이때의 결과는 기존 문항 20/20, 문서에 없는 질문 5/5, 변환 29/29였고, OCR을 켰을 때 스캔본 문항 4/4였습니다.
+- 처음 시험한 embed 상한 768MB는 실제 사용량 677MB에 너무 가까워서 1GB로 올렸습니다.
+- 그래서 WSL2 5GB 안에 컨테이너 상한 합계 3.0~3.2GB와 Docker·리눅스 자체 몫이 들어가고, 나머지는 여유로 남습니다.
+- Postgres는 문서가 많아질수록 캐시를 더 씁니다(상한 384MB 안).
+- cloudflared는 메모리를 따로 측정하지 못했습니다. 상한은 128MB입니다.
+- 첫 빌드(`--build`)는 Next.js 빌드와 LibreOffice 설치 때문에 메모리를 더 씁니다. 빌드할 때는 다른 프로그램을 닫아 두세요.
+
+### 3. Cloudflare Tunnel로 외부 공개 (무료)
+
+노트북에서 Cloudflare로 바깥쪽 연결만 만들기 때문에 공유기 설정이 필요 없습니다.
+Cloudflare가 HTTPS 인증서를 대신 처리하므로 Caddy(`docker-compose.prod.yml`)는 쓰지 않습니다.
+
+준비:
+- Cloudflare 계정(무료)
+- **Cloudflare에 연결된 도메인 하나**
+  - 도메인 구입비는 별도입니다. 이미 가진 도메인이라면 네임서버를 Cloudflare로 바꾸면 됩니다.
+  - 계정 없이 쓰는 임시 터널(`trycloudflare.com`)은 주소가 매번 바뀝니다. Google 로그인 리디렉션 URI를 등록할 수 없어 이 서비스에는 맞지 않습니다.
+
+1. Cloudflare 대시보드에서 **Zero Trust → Networks → Tunnels → Create a tunnel**로 갑니다.
+   - 커넥터 종류는 **Cloudflared**, 이름은 예를 들어 `docai`로 정합니다.
+   - 메뉴 이름은 바뀔 수 있습니다.
+2. 설치 안내 화면에서 **Docker**를 고르면 `docker run cloudflare/cloudflared:latest tunnel --no-autoupdate run --token eyJ...` 명령이 보입니다.
+   - `--token` 뒤의 긴 값만 복사합니다. 이 명령은 실행하지 않습니다(컨테이너는 compose가 띄웁니다).
+3. **Public Hostname**을 추가합니다.
+   - Subdomain: `docs`, Domain: 내 도메인
+   - Service Type: **HTTP**, URL: **`web:3000`**
+4. `.env`에 아래 값을 넣습니다. 토큰은 이 파일에만 두고, 화면 캡처나 메신저로 보내지 마세요.
+
+   ```
+   COMPOSE_FILE=docker-compose.yml:docker-compose.lowmem.yml:docker-compose.tunnel.yml
+   CLOUDFLARE_TUNNEL_TOKEN=복사한 토큰
+   TUNNEL_HOSTNAME=docs.example.com
+   ```
+
+5. 반영합니다.
+
+   ```powershell
+   docker compose up -d --force-recreate
+   ```
+
+   확인 방법:
+   - `docker compose logs cloudflared --tail 20`에 `Registered tunnel connection`이 보이면 연결된 것입니다.
+   - 브라우저에서 `https://docs.example.com`이 열리면 됩니다.
+
+6. Google 로그인을 켭니다. OAuth 클라이언트의 승인된 리디렉션 URI에 `https://docs.example.com/api/auth/callback/google`을 넣습니다.
+   - 클라이언트 만드는 단계는 `docs/google-login.md`에 있습니다.
+   - `.env`의 `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`을 채우고 다시 `docker compose up -d --force-recreate`를 실행합니다.
+
+`docker-compose.tunnel.yml`이 함께 바꾸는 것:
+- `AUTH_URL`을 `https://TUNNEL_HOSTNAME`으로 맞춥니다.
+- 개발용 로그인(`AUTH_DEV_LOGIN`)을 **항상 끕니다**.
+- web 포트를 `127.0.0.1`에만 엽니다. 노트북 자신만 `http://localhost:3000`으로 들어가고, 같은 와이파이의 다른 기기에서는 열리지 않습니다. 외부 접속은 터널로만 됩니다.
+- 비회원 변환 한도는 Cloudflare가 넘겨주는 실제 접속 IP(`CF-Connecting-IP`)를 기준으로 셉니다.
+
+Cloudflare 무료 플랜의 제약:
+- 요청 한 번에 100MB까지 올릴 수 있습니다. 앱 자체 상한이 50MB라 문제없습니다.
+- 응답이 100초 안에 시작되지 않으면 끊깁니다. 답변은 스트리밍으로 바로 시작되므로 문제없습니다.
+
+### 노트북을 계속 켜 두기
+
+- Windows 설정 → 전원: "전원 연결 시 절전 모드 안 함"으로 둡니다. 덮개를 닫아도 계속 돌게 하려면 제어판 전원 옵션의 "덮개를 닫으면"을 "아무 것도 안 함"으로 바꿉니다.
+- Docker Desktop → Settings → General: **Start Docker Desktop when you sign in**을 켭니다.
+  - 컨테이너는 `restart: unless-stopped`라서 Docker가 켜지면 함께 올라옵니다.
+  - Windows 업데이트로 재부팅되면 사용자가 로그인해야 Docker Desktop이 다시 켜집니다.
+- 노트북이 꺼지면 서비스도 멈춥니다. 늘 켜져 있어야 한다면 나중에 클라우드 서버로 옮기세요([서버 배포](#서버-배포-caddy--https)).
+
 ## 빠른 시작 (macOS·Linux, 개발자용)
 
 필요한 것: Docker(Compose v2.24 이상).
@@ -160,6 +305,9 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT`, `DAILY_GUEST_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 / 20 |
 | `USAGE_TIMEZONE` | | 하루 한도의 날짜 기준, 기본 `Asia/Seoul` |
 | `OCR_ENABLED`, `OCR_LANG`, `OCR_MAX_PAGES` | | 스캔 쪽 OCR 켜기(기본 `1`), 언어 `kor+eng`, 문서당 최대 50쪽. `OCR_DPI`(300), `OCR_PSM`(6), `OCR_JOB_TIMEOUT_SEC`(900)도 있음 |
+| `COMPOSE_FILE`, `COMPOSE_PATH_SEPARATOR` | 노트북 | 저사양 프로필·터널 파일을 기본으로 쓰게 함(`docker-compose.yml:docker-compose.lowmem.yml[:docker-compose.tunnel.yml]`, 구분자 `:`) |
+| `DB_MEM_LIMIT`, `EMBED_MEM_LIMIT`, `CONVERTER_MEM_LIMIT`, `WORKER_MEM_LIMIT`, `WEB_MEM_LIMIT` | | 저사양 프로필의 서비스별 메모리 상한(384m / 1g / 1g / 256m / 384m) |
+| `CLOUDFLARE_TUNNEL_TOKEN`, `TUNNEL_HOSTNAME` | 터널 | Cloudflare Tunnel 토큰과 공개 주소(예 `docs.example.com`) |
 | `AUTH_DEV_LOGIN` | | `1`이면 이메일 로그인(개발·자동 테스트 전용). 운영 설정에서는 강제로 꺼집니다 |
 | `DOMAIN`, `ACME_EMAIL` | 운영 예 | HTTPS 도메인과 인증서 알림 메일 |
 

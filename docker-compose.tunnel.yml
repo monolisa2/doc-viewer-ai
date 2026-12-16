@@ -1,0 +1,27 @@
+# Cloudflare Tunnel(무료)로 외부에 공개한다. 공유기 포트 개방·고정 IP·인증서가 필요 없다. 안내: README "8GB 노트북을 서버로 쓰기"
+# .env 에 CLOUDFLARE_TUNNEL_TOKEN(Cloudflare 대시보드에서 만든 터널의 토큰)과 TUNNEL_HOSTNAME(예: docs.example.com)을 넣는다.
+#   docker compose -f docker-compose.yml -f docker-compose.lowmem.yml -f docker-compose.tunnel.yml up -d --build
+# 대시보드의 Public Hostname 은 Service: HTTP, URL: web:3000 으로 둔다.
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?CLOUDFLARE_TUNNEL_TOKEN 을 .env 에 넣으세요}
+    depends_on: [web]
+    networks: [egress]
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${CLOUDFLARED_MEM_LIMIT:-128m}
+
+  web:
+    environment:
+      AUTH_URL: https://${TUNNEL_HOSTNAME:?TUNNEL_HOSTNAME 을 .env 에 넣으세요(예 docs.example.com)}
+      AUTH_DEV_LOGIN: "0"   # 외부에 공개하므로 개발용 로그인은 항상 끈다
+    # 이 PC 에서만 http://localhost:3000 으로 열린다(같은 와이파이의 다른 기기에서는 접속 불가). 외부는 터널로만.
+    ports: !override
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+
+  worker:
+    environment:
+      AUTH_DEV_LOGIN: "0"
