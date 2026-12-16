@@ -21,20 +21,32 @@ class Extracted:
         self.pdf_path = pdf_path
 
 
+def _ocr_params() -> dict | None:
+    if not config.OCR_ENABLED:
+        return None
+    return {"lang": config.OCR_LANG, "dpi": config.OCR_DPI, "psm": config.OCR_PSM, "max_pages": config.OCR_MAX_PAGES,
+            "page_timeout": config.OCR_PAGE_TIMEOUT_SEC, "min_chars": config.SCAN_MIN_CHARS_PER_PAGE}
+
+
 def _isolated_extract(kind: str, data: bytes, ext: str, pdf: bytes | None = None) -> tuple[list[Block], int]:
-    """업로드 파일을 여는 파서는 네트워크 없는 변환기 컨테이너에서만 돌린다(워커는 DB·외부 API에 닿으므로)."""
-    params = {"kind": kind}
+    """업로드 파일을 여는 파서는 네트워크 없는 변환기 컨테이너에서만 돌린다(워커는 DB·외부 API에 닿으므로).
+    PDF(와 DOCX 변환본)는 스캔 쪽 OCR 을 함께 하므로 시간 상한을 늘린다."""
+    params: dict = {"kind": kind}
+    timeout = None
+    if kind == "pdf" and (ocr := _ocr_params()):
+        params["ocr"] = ocr
+        timeout = config.OCR_JOB_TIMEOUT_SEC
     extra = None
     if pdf is not None:
         params["pdf"] = "converted.pdf"
         extra = {"converted.pdf": pdf}
-    res = run_job("extract", data, ext, params=params, extra_files=extra)
+    res = run_job("extract", data, ext, timeout, params=params, extra_files=extra)
     try:
         out = json.loads(res.output.read_text())
     finally:
         res.cleanup()
-    blocks = [Block(text=b["text"], page=b.get("page"), locator=b.get("locator"), table=bool(b.get("table")))
-              for b in out.get("blocks", [])]
+    blocks = [Block(text=b["text"], page=b.get("page"), locator=b.get("locator"), table=bool(b.get("table")),
+                    ocr=bool(b.get("ocr"))) for b in out.get("blocks", [])]
     return blocks, int(out.get("page_count") or 0)
 
 
@@ -93,10 +105,12 @@ def process(conn, doc: dict) -> None:
     doc_id, user_id = doc["id"], doc["user_id"]
     ex = extract(doc)
     searchable = is_searchable(ex)
+    ocr_pages = len({b.page for b in ex.blocks if b.ocr})
 
     with conn.transaction():
-        conn.execute("UPDATE documents SET pdf_path = %s, page_count = %s, searchable = %s WHERE id = %s AND user_id = %s",
-                     (ex.pdf_path, ex.page_count, searchable, doc_id, user_id))
+        conn.execute("UPDATE documents SET pdf_path = %s, page_count = %s, searchable = %s, ocr_pages = %s "
+                     "WHERE id = %s AND user_id = %s",
+                     (ex.pdf_path, ex.page_count, searchable, ocr_pages, doc_id, user_id))
         # 재처리: 기존 조각을 지우고 새로 넣는다
         conn.execute("DELETE FROM chunks WHERE document_id = %s AND user_id = %s", (doc_id, user_id))
 
@@ -119,6 +133,6 @@ def process(conn, doc: dict) -> None:
             log.warning("summary failed for %s: %s", doc_id, type(e).__name__)
             summary, keywords = None, None
 
-    log.info("doc %s: type=%s pages=%s blocks=%d searchable=%s", doc_id, doc["file_type"], ex.page_count,
-             len(ex.blocks), searchable)
+    log.info("doc %s: type=%s pages=%s blocks=%d searchable=%s ocr_pages=%d", doc_id, doc["file_type"], ex.page_count,
+             len(ex.blocks), searchable, ocr_pages)
     return summary, keywords

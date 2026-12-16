@@ -1,6 +1,6 @@
 """변환기 서비스. network_mode: none 컨테이너에서 실행한다(업로드 파일은 신뢰할 수 없는 입력).
 JOBS_DIR/<job>/request.json 을 집어 LibreOffice(DOCX·XLSX → PDF), rhwp(HWP·HWPX 텍스트 추출),
-텍스트 추출(app.extract_job: PDF·XLSX·HWPX XML·HWP OLE)을 돌리고
+텍스트 추출(app.extract_job: PDF·XLSX·HWPX XML·HWP OLE, 스캔 쪽 OCR=tesseract)을 돌리고
 result.json 을 남긴다. 작업마다 타임아웃(기본 120초)을 걸고, 넘으면 프로세스 그룹을 통째로 죽인다."""
 import json
 import os
@@ -31,10 +31,10 @@ def log(msg: str):
     print(f"[converter] {msg}", flush=True)
 
 
-def run(cmd: list[str], timeout: int, cwd: Path, stdout=None) -> int:
+def run(cmd: list[str], timeout: int, cwd: Path, stdout=None, env: dict | None = None) -> int:
     """새 프로세스 그룹으로 실행하고, 시간이 넘으면 그룹 전체를 죽인다."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=stdout or subprocess.DEVNULL, stderr=subprocess.PIPE,
-                            start_new_session=True)
+                            start_new_session=True, env=env)
     try:
         _, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -86,10 +86,15 @@ def extract(job: Path, inp: Path, req: dict, timeout: int) -> dict:
         if job.resolve() not in pdf.parents:
             return {"ok": False, "error": "잘못된 작업 요청"}
         args.append(str(pdf))
+    env = dict(os.environ)
+    if isinstance(req.get("ocr"), dict):  # 워커가 정한 OCR 옵션(언어·해상도 등)
+        allowed = {"lang", "dpi", "psm", "max_pages", "page_timeout", "min_chars"}
+        env["EXTRACT_OCR"] = json.dumps({k: v for k, v in req["ocr"].items() if k in allowed})
+    env.setdefault("OMP_THREAD_LIMIT", "2")  # tesseract 스레드 상한
     out = job / "extract.json"
     with out.open("wb") as f:
         try:
-            code = run(args, timeout, Path(__file__).resolve().parent.parent, stdout=f)
+            code = run(args, timeout, Path(__file__).resolve().parent.parent, stdout=f, env=env)
         except TimeoutError:
             return {"ok": False, "error": f"문서 분석이 {timeout}초 안에 끝나지 않았습니다."}
     if code != 0:

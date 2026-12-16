@@ -229,20 +229,45 @@ def find_font():
     return None
 
 
+SCAN_PAGES = [
+    ["사내 시설 이용 안내 (가상)", "한빛데이터 총무팀", "",
+     "1. 회의실 예약", "회의실은 사용일 3일 전까지 사내 포털에서 예약합니다.",
+     "10인 이상 대회의실은 팀장 승인이 필요합니다.", "",
+     "2. 출입 카드", "출입 카드를 잃어버리면 즉시 총무팀에 신고하고",
+     "재발급 비용 15,000원을 부담합니다.", "",
+     "3. 냉난방", "냉방은 26도, 난방은 20도를 기준으로 운영합니다."],
+    ["사내 시설 이용 안내 (가상) - 2쪽", "",
+     "4. 체력단련비", "헬스장 등 체력단련 시설 이용료를 월 50,000원까지 지원합니다.",
+     "신청은 매월 5일까지 총무팀에 합니다.", "",
+     "5. 보안 교육", "전 직원은 2026년 6월 30일까지 정보보안 교육을 이수해야 합니다.",
+     "미이수자는 사내 시스템 접속이 제한됩니다.", "",
+     "문의: 총무팀 내선 1234"],
+]
+
+
 def make_scan_pdf():
+    """글자가 그림으로만 들어 있는 스캔 PDF. 실제 스캔처럼 약간 기울이고 잡음·JPEG 압축을 넣는다(OCR 평가용)."""
+    import random
+    random.seed(7)
     font_path = find_font()
     doc = pymupdf.open()
-    for n in range(2):
-        img = Image.new("L", (1240, 1754), 250)
+    for n, lines in enumerate(SCAN_PAGES):
+        img = Image.new("L", (1240, 1754), 248)
         dr = ImageDraw.Draw(img)
-        font = ImageFont.truetype(font_path, 34) if font_path else ImageFont.load_default()
-        for i, line in enumerate(["스캔 문서 예시 (가상)", f"{n + 1}쪽", "이 문서는 글자가 그림으로만 들어 있어", "텍스트를 추출할 수 없습니다."]):
-            dr.text((120, 160 + i * 70), line, fill=30, font=font)
-        with tempfile.NamedTemporaryFile(suffix=".png") as f:
-            img.save(f.name)
+        font = ImageFont.truetype(font_path, 30) if font_path else ImageFont.load_default()
+        title = ImageFont.truetype(font_path, 40) if font_path else font
+        for i, line in enumerate(lines):
+            dr.text((110, 150 + i * 62), line, fill=35, font=title if i == 0 else font)
+        img = img.rotate(0.6, resample=Image.BICUBIC, fillcolor=248)
+        px = img.load()
+        for _ in range(6000):  # 점 잡음
+            x, y = random.randrange(img.width), random.randrange(img.height)
+            px[x, y] = random.choice((90, 160, 200))
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as f:
+            img.save(f.name, quality=70)
             page = doc.new_page(width=595, height=842)
             page.insert_image(page.rect, filename=f.name)
-    doc.save(OUT / "스캔본_가상.pdf")
+    doc.save(OUT / "스캔본_가상.pdf", garbage=4, deflate=True)
 
 
 # ------------------------------------------------------------------ 7. 깨진 파일(PDF 시그니처만 맞음)
@@ -252,6 +277,9 @@ def make_broken_pdf():
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
+    if sys.argv[1:] == ["scan"]:  # 스캔 PDF만 다시 만들기
+        make_scan_pdf()
+        sys.exit(0)
     make_rules_pdf()
     make_contract_docx()
     make_budget_xlsx()

@@ -60,6 +60,7 @@ export const documents = pgTable("documents", {
   summary: text("summary"),
   keywords: text("keywords").array(),
   searchable: boolean("searchable"),
+  ocrPages: integer("ocr_pages").notNull(),
   attempts: integer("attempts").notNull(),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),

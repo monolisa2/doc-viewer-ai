@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 type Doc = {
   id: string; filename: string; fileType: string; sizeBytes: number; status: string; error: string | null;
-  summary: string | null; searchable: boolean | null; createdAt: string;
+  summary: string | null; searchable: boolean | null; ocrPages?: number; createdAt: string;
 };
 type Usage = { questions: { remaining: number; limit: number }; uploads: { remaining: number; limit: number } };
 
@@ -96,6 +96,11 @@ export default function DocsClient() {
                 <span className={`badge ${d.status}`}>{STATUS[d.status] ?? d.status}</span>
                 {d.status === "ready" && d.searchable === false && (
                   <span className="badge scan" data-testid="scan-badge">스캔 문서라 검색·요약이 안 됩니다</span>
+                )}
+                {d.status === "ready" && d.searchable !== false && (d.ocrPages ?? 0) > 0 && (
+                  <span className="badge scan" data-testid="ocr-badge" title="그림으로 된 쪽을 글자 인식(OCR)으로 읽었습니다. 틀린 글자가 있을 수 있습니다.">
+                    글자 인식(OCR)
+                  </span>
                 )}
               </div>
               <h3 style={{ margin: "8px 0 4px", wordBreak: "break-all" }}>

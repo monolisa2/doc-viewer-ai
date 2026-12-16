@@ -66,7 +66,8 @@ async function askOnce(question) {
   }
 }
 
-for (const q of set.questions) {
+// questions(기본 20문항)과 ocr(스캔 PDF 를 OCR 로 읽어야 답할 수 있는 문항)을 같은 방식으로 채점한다.
+for (const q of [...set.questions, ...(set.ocr ?? [])]) {
   const r = stopped ? { error: "중단됨" } : await ask(q.question);
   const answer = r.error ? "" : r.answer ?? "";
   const missing = q.must_include.filter((m) => !norm(answer).includes(norm(m)));
@@ -90,7 +91,8 @@ console.log(`\n${pad("ID", 5)}${pad("유형", 12)}${pad("답", 4)}${pad("출처"
 for (const r of rows) {
   console.log(`${pad(r.id, 5)}${pad(r.kind, 12)}${pad(r.answerOk ? "O" : "X", 4)}${pad(r.sourceOk ? "O" : "X", 5)}${pad(r.pass ? "PASS" : "FAIL", 6)}${(r.error ?? r.answer ?? "").replace(/\s+/g, " ").slice(0, 60)} / ${r.citations.join(", ")}`);
 }
-const answerable = rows.filter((r) => r.kind !== "not_found");
+const answerable = rows.filter((r) => r.kind !== "not_found" && r.kind !== "ocr");
+const ocrRows = rows.filter((r) => r.kind === "ocr");
 const nf = rows.filter((r) => r.kind === "not_found");
 const score = answerable.filter((r) => r.pass).length;
 const nfScore = nf.filter((r) => r.pass).length;
@@ -102,9 +104,11 @@ if (withCtx.length) console.log(`근거 포함(필수 표현이 모두 발췌문
   ` 누락: ${withCtx.filter((r) => !r.grounded).map((r) => r.id).join(", ") || "없음"}`);
 console.log(`\n정답+출처 일치: ${score}/${answerable.length} (기준 16 이상) ${score >= 16 ? "통과" : "미달"}`);
 console.log(`"찾지 못했습니다": ${nfScore}/${nf.length} (기준 ${nf.length}) ${nfScore === nf.length ? "통과" : "미달"}`);
+if (ocrRows.length) console.log(`스캔 PDF(OCR) 문항: ${ocrRows.filter((r) => r.pass).length}/${ocrRows.length}` +
+  ` (검색 재현율 ${ocrRows.filter((r) => r.retrieved).length}/${ocrRows.length})`);
 
 fs.mkdirSync(path.join(here, "results"), { recursive: true });
 const out = path.join(here, "results", `${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
-fs.writeFileSync(out, JSON.stringify({ base: client.base, score, nfScore, rows }, null, 2));
+fs.writeFileSync(out, JSON.stringify({ base: client.base, score, nfScore, ocrScore: ocrRows.filter((r) => r.pass).length, rows }, null, 2));
 console.log(`결과 저장: ${path.relative(process.cwd(), out)}`);
 process.exitCode = score >= 16 && nfScore === nf.length ? 0 : 1;

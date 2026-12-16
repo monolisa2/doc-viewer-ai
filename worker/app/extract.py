@@ -20,6 +20,71 @@ class Block:
     page: int | None = None      # PDF 기준 쪽 번호(1부터)
     locator: str | None = None   # 쪽 번호가 없을 때의 위치(시트명, 구역 번호)
     table: bool = False
+    ocr: bool = False            # 스캔 쪽을 글자 인식(OCR)으로 읽은 조각
+
+
+# ---------------------------------------------------------------- OCR(스캔 쪽)
+@dataclass
+class OcrOptions:
+    lang: str = "kor+eng"
+    dpi: int = 300
+    psm: int = 6                 # 6: 한 덩어리 글. 잡음이 있는 스캔에서 3(자동 배치)보다 훨씬 안정적이었다
+    max_pages: int = 50          # 문서 하나에서 OCR 할 최대 쪽 수(처리 시간 상한)
+    page_timeout: int = 60
+    min_chars: int = 50          # 쪽의 추출 글자 수가 이보다 적으면 스캔 쪽 후보
+
+
+def _image_coverage(page) -> float:
+    """쪽 면적 중 그림이 덮는 비율(0~1). 스캔 쪽은 거의 1이다."""
+    area = abs(page.rect) or 1.0
+    covered = 0.0
+    try:
+        for info in page.get_image_info():
+            r = pymupdf.Rect(info["bbox"]) & page.rect
+            covered += abs(r)
+    except Exception:
+        return 0.0
+    return min(1.0, covered / area)
+
+
+_JUNK_LINE = re.compile(r"^[\W_\d]{0,3}$")
+
+
+def _clean_ocr(text: str) -> str:
+    """OCR 결과에서 잡음 줄(기호만 있거나 글자 비율이 낮은 줄)과 줄 끝의 세로선 오인식을 걷어 낸다."""
+    out = []
+    for line in text.splitlines():
+        line = re.sub(r"[\s|¦‘’'`~]+$", "", line).strip()
+        if not line or _JUNK_LINE.match(line):
+            continue
+        letters = sum(ch.isalnum() for ch in line)
+        if letters / len(line) < 0.5:
+            continue
+        out.append(re.sub(r"[ \t]{2,}", " ", line))
+    return "\n".join(out)
+
+
+def ocr_page(page, opt: OcrOptions) -> str:
+    """쪽을 그림으로 그려 tesseract 로 읽는다. 점 잡음을 미디언 필터로 줄인 뒤 넘긴다.
+    tesseract 는 이 프로세스(변환기 컨테이너, 네트워크 없음)의 하위 프로세스로 돌고 시간 제한을 받는다."""
+    import subprocess
+    import tempfile
+
+    from PIL import Image, ImageFilter
+
+    pix = page.get_pixmap(dpi=opt.dpi, colorspace=pymupdf.csGRAY)
+    img = Image.frombytes("L", (pix.width, pix.height), pix.samples).filter(ImageFilter.MedianFilter(3))
+    with tempfile.NamedTemporaryFile(suffix=".png") as f:
+        img.save(f.name)
+        del img, pix
+        try:
+            res = subprocess.run(["tesseract", f.name, "-", "-l", opt.lang, "--psm", str(opt.psm), "--dpi", str(opt.dpi)],
+                                 capture_output=True, timeout=opt.page_timeout)
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            return ""
+    if res.returncode != 0:
+        return ""
+    return _clean_ocr(res.stdout.decode("utf-8", "replace"))
 
 
 # ---------------------------------------------------------------- PDF
@@ -57,11 +122,13 @@ def _page_tables(page) -> list[tuple[tuple, str]]:
     return out
 
 
-def pdf_blocks(data: bytes) -> tuple[list[Block], int]:
+def pdf_blocks(data: bytes, ocr: OcrOptions | None = None) -> tuple[list[Block], int]:
     """쪽 단위로 텍스트를 뽑는다. 표는 마크다운 표 조각으로 따로 떼어 행·열 관계를 살린다.
-    같은 쪽의 문단과 표는 위에서 아래 순서를 지킨다."""
+    같은 쪽의 문단과 표는 위에서 아래 순서를 지킨다.
+    ocr 를 주면 글자가 거의 없고 그림이 쪽 대부분을 덮는 쪽(스캔 쪽)을 OCR 로 읽는다."""
     doc = open_pdf(data)
     blocks: list[Block] = []
+    ocr_done = 0
     try:
         for i, page in enumerate(doc):
             try:
@@ -79,6 +146,14 @@ def pdf_blocks(data: bytes) -> tuple[list[Block], int]:
             except Exception:
                 raise UserFacingError(f"PDF {i + 1}쪽을 읽지 못했습니다. 파일이 손상되었을 수 있습니다.")
             items.sort(key=lambda x: x[0])
+            if ocr and ocr_done < ocr.max_pages:
+                chars = sum(len("".join(t.split())) for _, t, _ in items)
+                if chars < ocr.min_chars and _image_coverage(page) >= 0.5:
+                    ocr_done += 1
+                    text = ocr_page(page, ocr)
+                    if len("".join(text.split())) > chars:
+                        blocks.append(Block(text=text, page=i + 1, ocr=True))
+                        continue
             text_parts: list[str] = []
             for _, t, is_table in items:
                 if is_table:

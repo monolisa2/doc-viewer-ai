@@ -52,6 +52,15 @@ EMBEDDING_BATCH = _int("EMBEDDING_BATCH", 32)
 CHUNK_SIZE = _int("CHUNK_SIZE", 800)
 CHUNK_OVERLAP = _int("CHUNK_OVERLAP", 100)
 SCAN_MIN_CHARS_PER_PAGE = _int("SCAN_MIN_CHARS_PER_PAGE", 50)
+
+# 스캔 쪽 OCR(tesseract, 로컬·무료). OCR_ENABLED=0 이면 끄고 예전처럼 '검색·요약 미지원'으로 둔다.
+OCR_ENABLED = os.environ.get("OCR_ENABLED", "1") not in ("0", "false", "off", "")
+OCR_LANG = os.environ.get("OCR_LANG") or "kor+eng"
+OCR_DPI = _int("OCR_DPI", 300)
+OCR_PSM = _int("OCR_PSM", 6)
+OCR_MAX_PAGES = _int("OCR_MAX_PAGES", 50)
+OCR_PAGE_TIMEOUT_SEC = _int("OCR_PAGE_TIMEOUT_SEC", 60)
+OCR_JOB_TIMEOUT_SEC = _int("OCR_JOB_TIMEOUT_SEC", 900)  # OCR 이 들어가는 PDF 추출 작업 전체 상한
 SUMMARY_SINGLE_PASS_CHARS = _int("SUMMARY_SINGLE_PASS_CHARS", 50_000)
 CONVERT_TIMEOUT_SEC = _int("CONVERT_TIMEOUT_SEC", 120)
 POLL_INTERVAL_SEC = float(os.environ.get("POLL_INTERVAL_SEC", "2"))
