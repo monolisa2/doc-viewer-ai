@@ -26,6 +26,8 @@ from .extract import PDFIUM, file_type
 from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
+from .ai import Agent
+from .keys import Keys
 from .watch import Watcher
 from . import convert, winapi
 from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_inbox_dir, default_out_dir, describe, rename_inside, safe_name, unique_path
@@ -55,6 +57,7 @@ class App:
             if isinstance(f, str) and Path(f).is_dir():
                 store.add_folder(str(Path(f)))
         self.jobs = Jobs(store.path.parent / "work", self.out_dir)
+        self.ai = Agent(self, Keys(store.path.parent / "keys.bin"))
         self.video = Downloader(self.out_dir)
         self.cleaner = Cleaner(store)
         self.ui = ui
@@ -500,6 +503,12 @@ def make_handler(app: App):
                     return self._json({"files": [dict(r) for r in rows]})
                 if u.path == "/api/errors":
                     return self._json({"errors": app.store.errors()})
+                if u.path == "/api/ai/config":
+                    return self._json(app.ai.config())
+                if u.path == "/api/ai/convs":
+                    return self._json({"convs": app.ai.convs()})
+                if u.path == "/api/ai/state":
+                    return self._json(app.ai.state((q.get("conv") or [""])[0][:32]))
                 if u.path.startswith("/api/doc/"):
                     try:
                         fid = int((q.get("id") or ["0"])[0])
@@ -631,6 +640,17 @@ def make_handler(app: App):
                 return self._json(app.capture.record_start(_num(b.get("seconds")) or 10, kind="mp4" if b.get("kind") == "mp4" else "gif", sound=bool(b.get("sound"))))
             if u.path == "/api/record/stop":
                 return self._json(app.capture.record_stop())
+            if u.path == "/api/ai/config":
+                return self._json(app.ai.set_config(b))
+            if u.path == "/api/ai/test":
+                return self._json(app.ai.test())
+            if u.path == "/api/ai/ask":
+                return self._json(app.ai.ask(str(b.get("conv") or "") or None, str(b.get("text") or "")))
+            if u.path == "/api/ai/fulfil":
+                return self._json(app.ai.fulfil(str(b.get("conv") or ""), str(b.get("id") or ""), b.get("result") if isinstance(b.get("result"), dict) else {}))
+            if u.path == "/api/ai/delete":
+                app.ai.delete(str(b.get("conv") or "")[:32])
+                return self._json({"ok": True})
             if u.path == "/api/doc/act":
                 opts = b.get("opts") if isinstance(b.get("opts"), dict) else {}
                 return self._json(app.doc_act(int(_num(b.get("id"))), str(b.get("op") or ""), opts))

@@ -21,7 +21,7 @@ binaries = collect_dynamic_libs("pypdfium2_raw") + collect_dynamic_libs("onnxrun
 a = Analysis(
     [os.path.join(root, "run_moafinder.py")],
     pathex=[root], datas=datas, binaries=binaries,
-    hiddenimports=["olefile", "defusedxml.ElementTree", "pystray._win32", "soundcard", "cffi", "_cffi_backend", "xlrd"] + ([] if WORK else collect_submodules("yt_dlp")) + collect_submodules("py7zr"),
+    hiddenimports=["olefile", "defusedxml.ElementTree", "pystray._win32", "soundcard", "cffi", "_cffi_backend", "xlrd", "anthropic"] + ([] if WORK else collect_submodules("yt_dlp")) + collect_submodules("py7zr"),
     excludes=["tkinter", "matplotlib", "pytest"] + (["yt_dlp"] if WORK else []),
 )
 pyz = PYZ(a.pure)
