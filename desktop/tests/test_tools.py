@@ -517,3 +517,66 @@ def test_convert_office_when_available(tmp_path):
     out = tmp_path / "o.pdf"
     convert.office_to_pdf(src, out)
     assert out.read_bytes()[:4] == b"%PDF"
+
+
+def test_reading_in_processes(tmp_path, monkeypatch):
+    """파일 읽기를 따로 띄운 프로세스에 맡겨도 결과가 같고, 긴 문서는 나눠 저장된다."""
+    from docfinder import store as store_mod
+    monkeypatch.setenv("MOAFINDER_READERS", "process")
+    monkeypatch.setattr(store_mod, "SAVE_BATCH", 3)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for i in range(12):
+        (docs / f"회의록{i}.txt").write_text(f"{i}번 회의록입니다. 안건은 예산 {i}억원.", encoding="utf-8")
+    (docs / "긴 문서.txt").write_text("\n\n".join(f"{i}번째 문단입니다. " * 40 for i in range(30)), encoding="utf-8")
+    (docs / "깨짐.pdf").write_bytes(b"%PDF-1.4 broken")
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    st = store.stats()
+    assert a.indexer.status["readers"] == "process"
+    assert st["ok"] == 13 and st["errors"] == 1
+    assert a.searcher.search("예산 7억원")["files"][0]["name"] == "회의록7.txt"
+    n = store.q("SELECT count(*) AS n FROM chunks c JOIN files f ON f.id = c.file_id WHERE f.name = '긴 문서.txt'")[0]["n"]
+    assert n > 6 and store.q("SELECT mtime FROM files WHERE name = '긴 문서.txt'")[0]["mtime"] > 0
+    assert a.indexer.run() and store.stats()["ok"] == 13     # 다시 훑어도 다시 읽지 않는다
+    store.close()
+
+
+def test_big_xlsx_is_read_in_part_and_fast(tmp_path):
+    """수십만 줄짜리 엑셀은 앞부분만 읽고 금방 끝낸다(여기에 붙잡혀 멈춘 것처럼 보이지 않게)."""
+    import io, time, zipfile
+    from docfinder import extract
+    rows = "".join(f'<row><c t="inlineStr"><is><t>사원{i}</t></is></c><c><v>{i}</v></c><c t="s"><v>0</v></c></row>' for i in range(400_000))
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/sharedStrings.xml", f'<sst {ns}><si><t>근태</t></si></sst>')
+        z.writestr("xl/worksheets/sheet1.xml", f'<worksheet {ns}><sheetData>{rows}</sheetData></worksheet>')
+    t0 = time.time()
+    parts = extract.read_xlsx(buf.getvalue())
+    text = parts[0].text
+    assert text.startswith("사원0 | 0 | 근태") and "사원1000 |" in text
+    assert len(text) <= extract.XLSX_CHARS + 100 and time.time() - t0 < 20
+
+
+def test_slow_file_is_skipped(tmp_path, monkeypatch):
+    """한 파일이 끝없이 걸리면 그 파일만 건너뛰고 나머지는 끝까지 읽는다."""
+    from docfinder import indexer as ix
+    monkeypatch.setenv("MOAFINDER_READERS", "process")
+    monkeypatch.setenv("MOAFINDER_TEST_SLOW", "느린파일")
+    monkeypatch.setattr(ix, "FILE_LIMIT", 3)
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for i in range(10):
+        (docs / f"메모{i}.txt").write_text(f"{i}번 메모. 출장비 {i}만원.", encoding="utf-8")
+    (docs / "느린파일.txt").write_text("끝나지 않는 파일", encoding="utf-8")
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    st = store.stats()
+    assert st["ok"] == 10 and st["errors"] == 1
+    assert "오래 걸려" in store.q("SELECT error FROM files WHERE name = '느린파일.txt'")[0]["error"]
+    store.close()

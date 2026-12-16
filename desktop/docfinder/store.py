@@ -55,6 +55,7 @@ END;
 """
 
 
+SAVE_BATCH = 200       # 한 번에 저장하는 조각 수(긴 문서를 저장하는 동안에도 화면이 기다리지 않게)
 EMBED_PER_FILE = 24   # 문서 하나에서 뜻 벡터를 붙이는 조각 수(앞에서부터, 약 1만 자). 문서가 수만 개여도 하루 안에 끝나고 메모리를 덜 쓰게
 
 
@@ -143,6 +144,11 @@ class Store:
         # 깨진 글자(짝 없는 대리 문자·NUL)가 섞이면 저장이 실패하므로 미리 바꾼다.
         name = clean_text(name)
         chunks = [(clean_text(loc) if loc else loc, clean_text(text), emb) for loc, text, emb in chunks]
+        final = status or ("error" if error else "ok")
+        rows_all = []
+        first = chunks[:SAVE_BATCH]
+        # 조각이 많으면 여러 번에 나눠 넣는다. 다 넣기 전에는 mtime 을 -1 로 두어, 중간에 꺼지면 다음에 다시 읽게 한다.
+        many = len(chunks) > SAVE_BATCH
         with self.lock:
             self.conn.execute("BEGIN")
             try:
@@ -152,20 +158,35 @@ class Store:
                     "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET name=excluded.name, flat_name=excluded.flat_name, "
                     "kind=excluded.kind, size=excluded.size, mtime=excluded.mtime, status=excluded.status, error=excluded.error, "
                     "indexed_at=excluded.indexed_at",
-                    (path, name, flatten(name), kind, size, mtime, status or ("error" if error else "ok"), error, now),
+                    (path, name, flatten(name), kind, size, -1.0 if many else mtime, final, error, now),
                 )
                 fid = self.conn.execute("SELECT id FROM files WHERE path = ?", (path,)).fetchone()["id"]
-                rows = []
-                for i, (loc, text, emb) in enumerate(chunks):
-                    if emb is not None:
-                        self.eseq += 1
-                    rows.append((fid, i, loc, text, flatten(text), emb, self.eseq if emb is not None else None))
-                self.conn.executemany("INSERT INTO chunks(file_id, seq, loc, text, flat, emb, eseq) VALUES (?,?,?,?,?,?,?)", rows)
+                self._insert_chunks(fid, 0, first)
                 self.conn.execute("COMMIT")
             except Exception:
                 self.conn.execute("ROLLBACK")
                 raise
+        for start in range(SAVE_BATCH, len(chunks), SAVE_BATCH):
+            with self.lock:
+                self.conn.execute("BEGIN")
+                try:
+                    self._insert_chunks(fid, start, chunks[start:start + SAVE_BATCH])
+                    if start + SAVE_BATCH >= len(chunks):
+                        self.conn.execute("UPDATE files SET mtime = ? WHERE id = ?", (mtime, fid))
+                    self.conn.execute("COMMIT")
+                except Exception:
+                    self.conn.execute("ROLLBACK")
+                    raise
+        with self.lock:
             self.version += 1
+
+    def _insert_chunks(self, fid: int, start: int, part: list):
+        rows = []
+        for i, (loc, text, emb) in enumerate(part, start):
+            if emb is not None:
+                self.eseq += 1
+            rows.append((fid, i, loc, text, flatten(text), emb, self.eseq if emb is not None else None))
+        self.conn.executemany("INSERT INTO chunks(file_id, seq, loc, text, flat, emb, eseq) VALUES (?,?,?,?,?,?,?)", rows)
 
     # ---- 뜻 벡터(나중에 붙이기)
     def pending_ids(self, limit: int) -> list[int]:

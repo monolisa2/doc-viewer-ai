@@ -8,7 +8,9 @@ import re
 import threading
 import traceback
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures.process import BrokenProcessPool
+import multiprocessing
 from pathlib import Path
 
 import numpy as np
@@ -97,6 +99,45 @@ def ocr_pdf(path: Path) -> list[Part]:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def read_chunks(path: str) -> tuple[list[tuple[str | None, str]], str | None]:
+    """파일 하나를 읽어 조각으로 나눈다. (조각들, 못 읽은 이유). 따로 띄운 프로세스에서도 불린다."""
+    p = Path(path)
+    chunks: list[tuple[str | None, str]] = []
+    slow = os.environ.get("MOAFINDER_TEST_SLOW")     # 시험용: 이름에 이 말이 든 파일은 끝나지 않는 것처럼 군다
+    if slow and slow in p.name:
+        time.sleep(3600)
+    try:
+        for part in read(p):
+            for c in chunk_text(part.text):
+                chunks.append((part.where, c))
+            if len(chunks) >= MAX_CHUNKS:
+                chunks = chunks[:MAX_CHUNKS]
+                break
+        return (chunks, None) if chunks else ([], "읽을 수 있는 글자가 없습니다.")
+    except ReadError as e:
+        return [], str(e)
+    except Exception as e:  # 파일 하나 때문에 전체가 멈추지 않게
+        return [], f"읽는 중 오류: {type(e).__name__}"
+
+
+def _worker_init():
+    """읽기 프로세스: 우선순위를 낮춰 PC 와 화면이 느려지지 않게 한다."""
+    try:
+        if winapi.WIN:
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x00004000)   # BELOW_NORMAL
+        else:
+            os.nice(5)
+    except Exception:
+        pass
+
+
+PROC_MIN = 40          # 읽을 파일이 이보다 많을 때만 프로세스를 따로 띄운다(적으면 띄우는 시간이 더 든다)
+PROC_N = max(2, min(4, (os.cpu_count() or 4) - 1))
+FILE_LIMIT = 180       # 파일 하나를 읽는 데 이 시간(초)이 넘으면 그 파일은 건너뛴다
+
+
 class Indexer:
     def __init__(self, store: Store, embedder: Embedder | None):
         self.store = store
@@ -104,7 +145,7 @@ class Indexer:
         self.lock = threading.Lock()
         self.stop_flag = threading.Event()
         self.exclude: list[str] = []
-        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0, "cloud": 0, "started": 0, "error": None}
+        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0, "cloud": 0, "started": 0, "error": None, "readers": "thread"}
 
     def excluded(self, name: str) -> bool:
         """사용자가 빼 둔 이름인지. 줄마다 하나: 폴더·파일 이름 또는 *.tmp 같은 모양."""
@@ -173,7 +214,15 @@ class Indexer:
             pics = [t for t in todo if t[0].suffix.lower() in IMAGE_EXT]
             todo = [t for t in todo if t[0].suffix.lower() not in IMAGE_EXT]
             st["cloud"] = cloud
+            mode = os.environ.get("MOAFINDER_READERS", "")
             if todo:
+                st["readers"] = "thread"
+            if todo and mode != "thread" and (mode == "process" or len(todo) >= PROC_MIN):
+                try:
+                    todo = self.read_in_processes(todo)     # 못 한 것만 돌려준다(프로세스를 못 띄웠을 때)
+                except Exception:
+                    self.log(traceback.format_exc())
+            if todo and not self.stop_flag.is_set():
                 with ThreadPoolExecutor(max_workers=READERS_N, thread_name_prefix="moa-read") as pool:
                     # 느린 파일 하나가 다른 파일을 막지 않게, 끝나는 대로 센다.
                     for _ in as_completed([pool.submit(self.index_file, *t) for t in todo]):
@@ -207,34 +256,108 @@ class Indexer:
         except Exception:
             pass
 
-    def index_file(self, p: Path, size: int, mtime: float):
-        if self.stop_flag.is_set():
-            return
-        self.status["current"] = p.name
+    def save_read(self, t: tuple[Path, int, float], chunks: list, error: str | None):
+        p, size, mtime = t
         kind = file_type(p) or "txt"
-        chunks: list[tuple[str | None, str, bytes | None]] = []
-        error = None
+        rows = [(w, c, None) for w, c in chunks]
         try:
-            for part in read(p):
-                for c in chunk_text(part.text):
-                    chunks.append((part.where, c, None))
-                if len(chunks) >= MAX_CHUNKS:
-                    chunks = chunks[:MAX_CHUNKS]
-                    break
-            if not chunks:
-                error = "읽을 수 있는 글자가 없습니다."
-        except ReadError as e:
-            error = str(e)
-        except Exception as e:  # 파일 하나 때문에 전체가 멈추지 않게
-            error = f"읽는 중 오류: {type(e).__name__}"
-        try:
-            self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), chunks, error)
+            self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), rows, error)
         except Exception as e:  # 저장이 안 되는 파일 하나 때문에 나머지를 못 읽는 일이 없게
             self.log(f"{p}: {traceback.format_exc()}")
             try:
                 self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), [], f"저장하는 중 오류: {type(e).__name__}")
             except Exception:
                 pass
+
+    def index_file(self, p: Path, size: int, mtime: float):
+        if self.stop_flag.is_set():
+            return
+        self.status["current"] = p.name
+        chunks, error = read_chunks(str(p))
+        self.save_read((p, size, mtime), chunks, error)
+
+    def read_in_processes(self, todo: list) -> list:
+        """파일 읽기를 따로 띄운 프로세스들에 맡긴다. 끝내지 못한 파일 목록을 돌려준다(보통 빈 목록)."""
+        st = self.status
+        ctx = multiprocessing.get_context("spawn")
+        new_pool = lambda n: ProcessPoolExecutor(max_workers=n, mp_context=ctx, initializer=_worker_init)  # noqa: E731
+
+        def kill(pool):
+            for proc in list(getattr(pool, "_processes", {}).values()):
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        pool = new_pool(PROC_N)
+        # 프로세스가 뜨는지 먼저 본다. 안 뜨면(설치 환경 문제) 예전 방식으로 읽게 전부 돌려준다.
+        try:
+            pool.submit(os.getpid).result(timeout=120)
+        except Exception:
+            self.log("읽기 프로세스를 띄우지 못해 예전 방식으로 읽습니다.\n" + traceback.format_exc())
+            kill(pool)
+            return todo
+        st["readers"] = "process"
+        rest = list(reversed(todo))         # 뒤에서 꺼내 쓰므로 뒤집어 둔다(최근 파일 먼저)
+        flying: dict = {}                   # 일 맡긴 것 → (파일, 맡긴 시각). 프로세스 수만큼만 맡겨, 맡긴 것은 곧 읽히고 있는 것이다
+        try:
+            while (rest or flying) and not self.stop_flag.is_set():
+                while rest and len(flying) < PROC_N:
+                    t = rest.pop()
+                    flying[pool.submit(read_chunks, str(t[0]))] = (t, time.time())
+                done, _ = wait(flying, timeout=5, return_when=FIRST_COMPLETED)
+                suspects = []                # 프로세스가 죽을 때 읽고 있던 파일들
+                for fut in done:
+                    t, _t0 = flying.pop(fut)
+                    st["current"] = t[0].name
+                    try:
+                        chunks, error = fut.result()
+                    except BrokenProcessPool:
+                        suspects.append(t)
+                        continue
+                    except Exception as e:
+                        chunks, error = [], f"읽는 중 오류: {type(e).__name__}"
+                    self.save_read(t, chunks, error)
+                    st["done"] += 1
+                now = time.time()
+                slow = [f for f, (t, t0) in flying.items() if now - t0 > FILE_LIMIT]
+                if slow and not suspects:    # 너무 오래 걸리는 파일은 건너뛴다(그 프로세스를 끝내야 하므로 모두 다시 띄운다)
+                    for f in slow:
+                        t, _t0 = flying.pop(f)
+                        st["current"] = t[0].name
+                        self.log(f"너무 오래 걸려 건너뜀: {t[0]}")
+                        self.save_read(t, [], f"읽는 데 너무 오래 걸려 건너뛰었습니다({FILE_LIMIT // 60}분 넘음).")
+                        st["done"] += 1
+                    rest.extend(t for t, _t0 in flying.values())
+                    flying.clear()
+                    kill(pool)
+                    pool = new_pool(PROC_N)
+                elif suspects:
+                    # 프로세스가 죽었다. 함께 읽던 파일을 하나씩 따로 읽어, 문제 파일만 골라 건너뛴다.
+                    suspects += [t for t, _t0 in flying.values()]
+                    flying.clear()
+                    kill(pool)
+                    for t in suspects:
+                        if self.stop_flag.is_set():
+                            break
+                        one = new_pool(1)
+                        try:
+                            chunks, error = one.submit(read_chunks, str(t[0])).result(timeout=FILE_LIMIT)
+                            one.shutdown(wait=False)
+                        except Exception:
+                            chunks, error = [], "읽다가 멈추거나 꺼져서 건너뛰었습니다(파일이 손상되었을 수 있어요)."
+                            self.log(f"건너뜀: {t[0]}")
+                            kill(one)
+                        self.save_read(t, chunks, error)
+                        st["done"] += 1
+                    pool = new_pool(PROC_N)
+        finally:
+            if flying or self.stop_flag.is_set():
+                kill(pool)
+            else:
+                pool.shutdown(wait=False)
+        return []
 
     def ocr_scanned(self):
         """글자가 없는(스캔한) PDF 를 글자 인식으로 읽는다. 오래 걸리므로 보통 문서를 다 읽은 뒤에 한다."""

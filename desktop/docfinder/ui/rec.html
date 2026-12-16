@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="token" content="__TOKEN__">
+<title>모아 녹화</title>
+<style>
+  @font-face { font-family: "Freesentation"; src: url("fonts/Freesentation-6SemiBold.woff2") format("woff2"); font-weight: 600; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1f2430; color: #fff; font-family: "Freesentation", "Malgun Gothic", sans-serif; font-size: 16px; font-weight: 600; user-select: none; }
+  body { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 16px; border: 2px solid #e5484d; }
+  i { width: 12px; height: 12px; border-radius: 50%; background: #e5484d; flex: none; animation: b 1s infinite; }
+  @keyframes b { 50% { opacity: .25; } }
+  #t { flex: 1; white-space: nowrap; }
+  #t small { font-size: 13px; color: #b9bfcc; margin-left: 6px; font-weight: 600; }
+  button { border: 0; border-radius: 9px; background: #e5484d; color: #fff; font: inherit; padding: 8px 14px; cursor: pointer; flex: none; }
+  button:hover { background: #f05a5f; }
+  button:disabled { background: #555b6a; cursor: default; }
+</style>
+</head>
+<body>
+<i></i><span id="t">녹화 중</span><button id="stop">■ 멈추기</button>
+<script>
+const TOKEN = document.querySelector("meta[name=token]").content, H = { "X-Token": TOKEN, "Content-Type": "application/json" };
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+document.getElementById("stop").onclick = async (e) => { e.target.disabled = true; await fetch("/api/record/stop", { method: "POST", headers: H, body: "{}" }); };
+async function tick() {
+  try {
+    const rec = (await (await fetch("/api/status", { headers: H })).json()).capture.rec;
+    document.getElementById("t").innerHTML = rec.running ? `녹화 중 <small>${fmt(Math.ceil(rec.left))} 남음</small>` : rec.saving ? "저장하는 중…" : "녹화 끝";
+    document.getElementById("stop").disabled = !rec.running;
+  } catch {}
+}
+setInterval(tick, 400); tick();
+</script>
+</body>
+</html>
