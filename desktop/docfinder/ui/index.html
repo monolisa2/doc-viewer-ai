@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>모아찾기</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="logo"><span class="logo-mark" aria-hidden="true"></span><span>모아<b>찾기</b></span></div>
+    <nav>
+      <button class="nav on" data-view="find"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>찾기</button>
+      <button class="nav" data-view="folders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>내 폴더</button>
+    </nav>
+    <div class="rail-foot">
+      <div class="index-state" id="indexState" data-testid="index-state"></div>
+      <div class="offline"><span class="dot"></span>이 PC 안에서만 동작</div>
+    </div>
+  </aside>
+
+  <main>
+    <!-- 찾기 -->
+    <section class="view" id="view-find">
+      <div class="find-head" id="findHead">
+        <h1 class="hero-title">무엇을 찾을까요?</h1>
+        <p class="hero-sub">문서 안의 내용까지 찾아서 정리해 드려요. 문장으로 물어봐도 됩니다.</p>
+        <form class="searchbar" id="searchForm" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="q" type="search" placeholder="예: 용역 계약 기간이 언제까지야?" autocomplete="off" aria-label="찾을 내용" data-testid="q">
+          <button type="submit" class="go" data-testid="go">찾기</button>
+        </form>
+        <div class="chips" id="kinds" role="radiogroup" aria-label="파일 종류"></div>
+        <div class="examples" id="examples"></div>
+      </div>
+
+      <section class="recent" id="recent" hidden data-testid="recent">
+        <h3>최근에 고친 문서</h3>
+        <div class="recent-grid" id="recentGrid"></div>
+      </section>
+
+      <div class="results" id="results" hidden>
+        <div class="results-main">
+          <section class="summary card" id="summary" hidden data-testid="summary">
+            <h2><span class="spark" aria-hidden="true">✦</span>정리</h2>
+            <ol id="summaryList"></ol>
+            <p class="fine">문서에서 질문과 가장 가까운 문장을 그대로 뽑았습니다. 누르면 원문 위치를 보여 줘요.</p>
+          </section>
+          <div class="result-meta" id="resultMeta"></div>
+          <div id="fileList" data-testid="file-list"></div>
+          <section id="nameHits" hidden>
+            <h3 class="sec">이름에 들어 있는 파일</h3>
+            <div id="nameList"></div>
+          </section>
+        </div>
+        <aside class="preview" id="preview" hidden data-testid="preview">
+          <header>
+            <div class="pv-title"><span class="badge" id="pvKind"></span><strong id="pvName"></strong></div>
+            <button class="icon" id="pvClose" aria-label="미리보기 닫기">✕</button>
+          </header>
+          <div class="pv-actions">
+            <button class="btn primary" id="pvOpen">파일 열기</button>
+            <button class="btn" id="pvReveal">폴더에서 보기</button>
+          </div>
+          <div class="pv-path" id="pvPath"></div>
+          <div class="pv-body" id="pvBody"></div>
+        </aside>
+      </div>
+
+      <div class="empty" id="onboard" hidden data-testid="onboard">
+        <div class="empty-art" aria-hidden="true">📂</div>
+        <h2>먼저 찾아볼 폴더를 알려 주세요</h2>
+        <p>고른 폴더 안의 한글·PDF·워드·엑셀·파워포인트 문서를 읽어 둡니다.<br>문서는 이 PC 밖으로 나가지 않아요.</p>
+        <button class="btn primary big" id="onboardAdd">폴더 추가하기</button>
+      </div>
+    </section>
+
+    <!-- 내 폴더 -->
+    <section class="view" id="view-folders" hidden>
+      <div class="page-head">
+        <div>
+          <h1>내 폴더</h1>
+          <p class="muted">여기 있는 폴더의 문서를 읽어 두고, 바뀐 파일은 10분마다 자동으로 다시 읽습니다.</p>
+        </div>
+        <div class="head-actions">
+          <button class="btn" id="reindex" data-testid="reindex">지금 다시 읽기</button>
+          <button class="btn primary" id="addFolder" data-testid="add-folder">폴더 추가</button>
+        </div>
+      </div>
+      <form class="path-form card" id="pathForm" hidden>
+        <label for="pathInput">폴더 경로</label>
+        <div class="row">
+          <input id="pathInput" placeholder="예: C:\Users\나\Documents" data-testid="path-input">
+          <button class="btn primary" type="submit" data-testid="path-add">추가</button>
+        </div>
+        <p class="error" id="pathError" hidden></p>
+      </form>
+      <div class="stat-row" id="stats"></div>
+      <div class="progress-card card" id="progressCard" hidden>
+        <div class="progress-top"><strong id="progressText"></strong><span class="muted" id="progressFile"></span></div>
+        <div class="bar"><div id="progressBar"></div></div>
+      </div>
+      <div id="folderList" data-testid="folder-list"></div>
+      <details class="card errors" id="errorsBox" hidden>
+        <summary><strong id="errorsTitle"></strong><span class="muted"> 눌러서 이유 보기</span></summary>
+        <ul id="errorsList"></ul>
+      </details>
+      <div class="card note">
+        <strong>읽을 수 있는 파일</strong>
+        <p class="muted">한글(HWP·HWPX), PDF, 워드(DOCX), 엑셀(XLSX), 파워포인트(PPTX), 텍스트(TXT·MD·CSV). 파일 하나 100MB까지.
+        암호가 걸린 문서와 스캔한 PDF(사진처럼 찍힌 문서)는 아직 읽지 못합니다.</p>
+      </div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

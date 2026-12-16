@@ -1,0 +1,6 @@
+model/
+dist/
+build/MoaFinder/
+__pycache__/
+.pytest_cache/
+*.pyc

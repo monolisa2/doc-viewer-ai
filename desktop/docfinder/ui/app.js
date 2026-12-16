@@ -1,0 +1,257 @@
+// 모아찾기 화면. 서버(127.0.0.1)와만 통신한다. 문서에서 온 글자는 항상 textContent/escape 로 넣는다.
+(() => {
+  const TOKEN = document.querySelector('meta[name=token]').content;
+  const $ = (id) => document.getElementById(id);
+  const api = async (path, body) => {
+    const res = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "X-Token": TOKEN, ...(body ? { "Content-Type": "application/json" } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return res.json();
+  };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", xlsx: "엑셀", pptx: "PPT", txt: "텍스트" };
+  const FILTERS = [["", "전체"], ["hwp", "한글(HWP)"], ["hwpx", "한글(HWPX)"], ["pdf", "PDF"], ["docx", "워드"], ["xlsx", "엑셀"], ["pptx", "파워포인트"], ["txt", "텍스트"]];
+  const EXAMPLES = ["계약 기간이 언제까지야?", "연차 휴가는 며칠", "올해 부서별 예산", "지난 회의에서 정한 것"];
+
+  let state = { kind: "", terms: [], status: null, sel: null, lastQuery: "" };
+
+  // 낱말 강조: 글자 사이 공백을 허용해 "2026년"이 "2026 년"에도 걸리게 한다.
+  function highlight(text, terms) {
+    const safe = esc(text);
+    const pats = terms.filter((t) => t.length >= 2 || /\d/.test(t))
+      .map((t) => Array.from(t).map((ch) => esc(ch).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*"));
+    if (!pats.length) return safe;
+    return safe.replace(new RegExp(`(${pats.join("|")})`, "gi"), "<mark>$1</mark>");
+  }
+  const fmtDate = (t) => { const d = new Date(t * 1000); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getDate()).padStart(2, "0")}`; };
+  const badge = (kind) => `<span class="badge k-${esc(kind)}">${esc(KIND[kind] || kind)}</span>`;
+  const folderOf = (p) => p.replace(/[\\/][^\\/]*$/, "");
+
+  function toast(msg) {
+    const t = $("toast"); t.textContent = msg; t.hidden = false;
+    clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
+  }
+
+  // ───────── 화면 전환
+  document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
+  function show(view) {
+    document.querySelectorAll(".nav").forEach((b) => b.classList.toggle("on", b.dataset.view === view));
+    $("view-find").hidden = view !== "find";
+    $("view-folders").hidden = view !== "folders";
+    if (view === "find") $("q").focus();
+  }
+
+  // ───────── 찾기
+  $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("");
+  $("kinds").addEventListener("click", (e) => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    state.kind = b.dataset.kind;
+    document.querySelectorAll(".chip").forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", c === b); });
+    if (state.lastQuery) search(state.lastQuery);
+  });
+  $("examples").innerHTML = `<span class="label">이렇게 물어보세요</span>` + EXAMPLES.map((x) => `<button type="button" class="example">${esc(x)}</button>`).join("");
+  $("examples").addEventListener("click", (e) => { const b = e.target.closest(".example"); if (b) { $("q").value = b.textContent; search(b.textContent); } });
+  $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); search($("q").value); });
+  $("q").addEventListener("input", () => { if (!$("q").value.trim()) reset(); });
+
+  function reset() {
+    state.lastQuery = "";
+    $("view-find").classList.remove("searched");
+    $("results").hidden = true;
+    closePreview();
+    refreshOnboard();
+  }
+
+  let seq = 0;
+  async function search(q) {
+    q = q.trim();
+    if (!q) return reset();
+    state.lastQuery = q;
+    const mine = ++seq;
+    $("view-find").classList.add("searched");
+    $("onboard").hidden = true;
+    $("results").hidden = false;
+    $("summary").hidden = true; $("nameHits").hidden = true; $("resultMeta").textContent = "";
+    $("fileList").innerHTML = `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`;
+    closePreview();
+    const r = await api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}`);
+    if (mine !== seq) return; // 더 새 검색이 있으면 버린다
+    state.terms = r.terms || [];
+    render(r);
+  }
+
+  function render(r) {
+    // 정리
+    const sl = $("summaryList"); sl.innerHTML = "";
+    (r.summary || []).forEach((s, i) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span class="num">${i + 1}</span><div><div class="s-text">${highlight(s.text, state.terms)}</div>
+        <div class="s-src">${badge((s.name.split(".").pop() || "").toLowerCase())}<span>${esc(s.name)}</span>${s.loc ? `<span class="loc">${esc(s.loc)}</span>` : ""}</div></div>`;
+      li.addEventListener("click", () => { const f = (r.files || []).find((x) => x.path === s.path); if (f) openPreview(f, s.text); });
+      sl.appendChild(li);
+    });
+    $("summary").hidden = !(r.summary || []).length;
+
+    // 파일 목록
+    const list = $("fileList"); list.innerHTML = "";
+    if (!(r.files || []).length) {
+      const st = state.status?.stats;
+      list.innerHTML = `<div class="no-result"><strong>내용에서 찾지 못했어요</strong>${st && !st.ok ? "아직 읽어 둔 문서가 없습니다. 왼쪽 ‘내 폴더’에서 폴더를 추가해 주세요." : "다른 말로 물어보거나, 낱말을 줄여 보세요."}</div>`;
+    }
+    (r.files || []).forEach((f) => {
+      const el = document.createElement("article");
+      el.className = "file card"; el.dataset.id = f.id; el.setAttribute("data-testid", "file");
+      el.innerHTML = `<div class="file-top">${badge(f.kind)}<span class="file-name">${highlight(f.name, state.terms)}</span><span class="file-date">${fmtDate(f.mtime)}</span></div>
+        <div class="file-path" title="${esc(f.path)}">&lrm;${esc(folderOf(f.path))}</div>
+        ${f.snippets.map((s) => `<div class="snip">${s.loc ? `<span class="loc">${esc(s.loc)}</span>` : ""}<span>${highlight(s.text, state.terms)}</span></div>`).join("")}
+        <div class="file-actions"><button class="btn small primary" data-act="open">파일 열기</button><button class="btn small" data-act="reveal">폴더에서 보기</button></div>`;
+      el.addEventListener("click", (e) => {
+        const act = e.target.closest("[data-act]")?.dataset.act;
+        if (act) return openFile(f.path, act === "reveal");
+        openPreview(f, f.snippets[0]?.text);
+      });
+      list.appendChild(el);
+    });
+    $("resultMeta").textContent = (r.files || []).length ? `문서 ${r.files.length}개에서 찾았어요 · ${(r.ms / 1000).toFixed(2)}초` : "";
+
+    // 이름만 맞는 파일(내용 결과에 이미 있는 것은 뺀다)
+    const shown = new Set((r.files || []).map((f) => f.id));
+    const names = (r.names || []).filter((n) => !shown.has(n.id));
+    const nl = $("nameList"); nl.innerHTML = "";
+    names.forEach((n) => {
+      const el = document.createElement("div");
+      el.className = "name-hit card";
+      el.innerHTML = `${badge(n.kind)}<span class="file-name">${highlight(n.name, state.terms)}</span><span class="file-date">${fmtDate(n.mtime)}</span>`;
+      el.addEventListener("click", () => openPreview(n));
+      nl.appendChild(el);
+    });
+    $("nameHits").hidden = !names.length;
+  }
+
+  async function openFile(path, reveal) {
+    const r = await api("/api/open", { path, reveal });
+    if (!r.ok) toast(r.error || "열지 못했습니다.");
+  }
+
+  // ───────── 미리보기
+  async function openPreview(f, focusText) {
+    state.sel = f;
+    document.querySelectorAll(".file").forEach((el) => el.classList.toggle("sel", Number(el.dataset.id) === f.id));
+    const r = await api(`/api/preview?id=${f.id}`);
+    if (!r.ok) return toast(r.error || "미리보기를 불러오지 못했습니다.");
+    $("pvKind").className = `badge k-${f.kind}`; $("pvKind").textContent = KIND[f.kind] || f.kind;
+    $("pvName").textContent = f.name; $("pvPath").textContent = f.path;
+    const body = $("pvBody"); body.innerHTML = "";
+    const flat = (s) => s.replace(/\s+/g, "");
+    const needle = focusText ? flat(focusText.replace(/…/g, "")).slice(0, 40) : "";
+    let lastLoc = null, target = null;
+    r.parts.forEach((p) => {
+      if (p.loc && p.loc !== lastLoc) { const l = document.createElement("div"); l.className = "pv-loc"; l.textContent = p.loc; body.appendChild(l); lastLoc = p.loc; }
+      const d = document.createElement("div"); d.className = "pv-part";
+      d.innerHTML = highlight(p.text, state.terms);
+      if (!target && needle && flat(p.text).includes(needle)) { d.classList.add("hit"); target = d; }
+      body.appendChild(d);
+    });
+    $("preview").hidden = false;
+    (target || body.querySelector("mark"))?.scrollIntoView({ block: "center" });
+    if (!target && !body.querySelector("mark")) body.scrollTop = 0;
+  }
+  function closePreview() { $("preview").hidden = true; state.sel = null; document.querySelectorAll(".file.sel").forEach((el) => el.classList.remove("sel")); }
+  $("pvClose").addEventListener("click", closePreview);
+  $("pvOpen").addEventListener("click", () => state.sel && openFile(state.sel.path, false));
+  $("pvReveal").addEventListener("click", () => state.sel && openFile(state.sel.path, true));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { if (!$("preview").hidden) closePreview(); else { $("q").value = ""; reset(); $("q").focus(); } }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); show("find"); $("q").select(); }
+  });
+
+  // ───────── 내 폴더
+  async function addFolder(path) {
+    const r = await api("/api/folders/add", { path: path || null });
+    if (!r.ok) return r;
+    toast("폴더를 추가했어요. 문서를 읽기 시작합니다.");
+    await refresh();
+    return r;
+  }
+  async function startAdd() {
+    if (state.status?.canPick) { const r = await addFolder(null); if (!r.ok && r.error && !/고르지/.test(r.error)) toast(r.error); return; }
+    show("folders"); $("pathForm").hidden = false; $("pathInput").focus();
+  }
+  $("addFolder").addEventListener("click", startAdd);
+  $("onboardAdd").addEventListener("click", startAdd);
+  $("pathForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const r = await addFolder($("pathInput").value.trim());
+    $("pathError").hidden = r.ok; $("pathError").textContent = r.error || "";
+    if (r.ok) { $("pathInput").value = ""; $("pathForm").hidden = true; }
+  });
+  $("reindex").addEventListener("click", async () => { await api("/api/reindex", {}); toast("바뀐 파일을 다시 읽는 중이에요."); setTimeout(refresh, 400); });
+
+  function refreshOnboard() {
+    const s = state.status;
+    $("onboard").hidden = !(s && !s.folders.length) || $("view-find").classList.contains("searched");
+  }
+
+  let errorsLoadedFor = -1;
+  async function refresh() {
+    const s = (state.status = await api("/api/status"));
+    const ix = s.index, st = s.stats;
+    // 왼쪽 아래 상태
+    $("indexState").innerHTML = ix.running
+      ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
+      : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>`;
+    // 내 폴더 화면
+    $("stats").innerHTML = [[st.ok, "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
+      .map(([n, label]) => `<div class="stat card"><b>${Number(n).toLocaleString()}</b><span>${label}</span></div>`).join("");
+    $("progressCard").hidden = !ix.running;
+    if (ix.running) {
+      $("progressText").textContent = ix.phase === "scan" ? "폴더를 살펴보는 중…" : `문서 읽는 중 ${ix.done}/${ix.total}`;
+      $("progressFile").textContent = ix.current || "";
+      $("progressBar").style.width = `${ix.total ? (ix.done / ix.total) * 100 : 5}%`;
+    }
+    const fl = $("folderList"); fl.innerHTML = "";
+    if (!s.folders.length) fl.innerHTML = `<div class="no-result"><strong>아직 폴더가 없어요</strong>오른쪽 위 ‘폴더 추가’를 눌러 문서가 있는 폴더를 알려 주세요.</div>`;
+    s.folders.forEach((p) => {
+      const el = document.createElement("div"); el.className = "folder card"; el.setAttribute("data-testid", "folder");
+      el.innerHTML = `<span class="folder-ico" aria-hidden="true">📁</span><span class="folder-path" title="${esc(p)}">${esc(p)}</span><button class="btn small danger">빼기</button>`;
+      el.querySelector("button").addEventListener("click", async () => { await api("/api/folders/remove", { path: p }); toast("폴더를 뺐어요. 그 폴더의 색인도 지웠습니다."); refresh(); });
+      fl.appendChild(el);
+    });
+    $("errorsBox").hidden = !st.errors;
+    if (st.errors && errorsLoadedFor !== st.errors) {
+      errorsLoadedFor = st.errors;
+      const e = await api("/api/errors");
+      $("errorsTitle").textContent = `읽지 못한 파일 ${st.errors}개`;
+      const ul = $("errorsList"); ul.innerHTML = "";
+      e.errors.forEach((x) => { const li = document.createElement("li"); li.textContent = x.name; const sp = document.createElement("span"); sp.textContent = x.error; li.appendChild(sp); ul.appendChild(li); });
+    }
+    refreshOnboard();
+    refreshRecent(st.ok);
+    return s;
+  }
+
+  // 첫 화면의 "최근에 고친 문서"(읽어 둔 문서 수가 바뀌었을 때만 다시 받는다)
+  let recentFor = -1;
+  async function refreshRecent(count) {
+    if (recentFor === count) return;
+    recentFor = count;
+    const r = await api("/api/recent");
+    const g = $("recentGrid"); g.innerHTML = "";
+    (r.files || []).forEach((f) => {
+      const el = document.createElement("div"); el.className = "recent-item card";
+      el.innerHTML = `${badge(f.kind)}<span class="file-name">${esc(f.name)}</span><span class="file-date">${fmtDate(f.mtime)}</span>`;
+      el.title = f.path;
+      el.addEventListener("click", () => openFile(f.path, false));
+      g.appendChild(el);
+    });
+    $("recent").hidden = !(r.files || []).length;
+  }
+
+  // 색인 중에는 자주, 아닐 때는 가끔 상태를 본다.
+  (async function loop() {
+    try { const s = await refresh(); setTimeout(loop, s.index.running ? 800 : 5000); } catch { setTimeout(loop, 3000); }
+  })();
+  $("q").focus();
+})();

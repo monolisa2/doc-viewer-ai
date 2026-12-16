@@ -1,0 +1,326 @@
+"""형식별 본문 읽기. 결과는 Part 목록(글 + 위치 이름). 위치는 "3쪽", "Sheet1 시트", "5번 슬라이드" 같은 말이다.
+
+모두 이 PC 안에서만 읽는다(외부로 보내지 않음). 읽을 수 없는 파일은 ReadError 로 이유를 알려 준다.
+한글(HWP·HWPX) 읽기는 웹 서비스 워커(worker/app/extract.py)의 방식을 옮겨 왔다.
+"""
+from __future__ import annotations
+
+import io
+import re
+import struct
+import zipfile
+import zlib
+from dataclasses import dataclass
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from defusedxml.ElementTree import fromstring as safe_fromstring
+
+
+class ReadError(Exception):
+    """사용자에게 그대로 보여 줄 수 있는 읽기 실패 이유."""
+
+
+@dataclass
+class Part:
+    text: str
+    where: str | None = None  # "3쪽", "Sheet1 시트", "2번 슬라이드", 없으면 None
+
+
+MAX_INNER = 200 * 1024 * 1024  # 압축을 푼 내부 파일 하나의 상한(압축 폭탄 방지)
+
+TYPES = {
+    ".pdf": "pdf", ".hwp": "hwp", ".hwpx": "hwpx", ".docx": "docx", ".xlsx": "xlsx", ".pptx": "pptx",
+    ".txt": "txt", ".md": "txt", ".csv": "txt", ".log": "txt",
+}
+
+
+def file_type(path: Path) -> str | None:
+    return TYPES.get(path.suffix.lower())
+
+
+def read(path: Path) -> list[Part]:
+    kind = file_type(path)
+    if kind is None:
+        raise ReadError("지원하지 않는 형식입니다.")
+    data = path.read_bytes()
+    parts = READERS[kind](data)
+    parts = [Part(_clean(p.text), p.where) for p in parts]
+    return [p for p in parts if p.text]
+
+
+def _clean(t: str) -> str:
+    t = t.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    t = re.sub(r"[ \t ]+", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+def _zip(data: bytes, what: str) -> zipfile.ZipFile:
+    try:
+        return zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ReadError(f"{what} 파일이 손상되어 열 수 없습니다.")
+
+
+def _zread(z: zipfile.ZipFile, name: str) -> bytes:
+    if z.getinfo(name).file_size > MAX_INNER:
+        raise ReadError("파일 안의 본문이 너무 큽니다.")
+    return z.read(name)
+
+
+def _num_key(name: str) -> int:
+    m = re.search(r"(\d+)\D*$", name)
+    return int(m.group(1)) if m else 0
+
+
+# ---------------------------------------------------------------- PDF
+def read_pdf(data: bytes) -> list[Part]:
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+    except pdfium.PdfiumError as e:
+        if "password" in str(e).lower():
+            raise ReadError("암호가 걸린 PDF는 읽을 수 없습니다.")
+        raise ReadError("PDF 파일이 손상되어 열 수 없습니다.")
+    try:
+        out = []
+        for i in range(len(doc)):
+            page = doc[i]
+            tp = page.get_textpage()
+            out.append(Part(tp.get_text_range(), f"{i + 1}쪽"))
+            tp.close()
+            page.close()
+        if out and not any(p.text.strip() for p in out):
+            raise ReadError("글자가 없는 PDF입니다(스캔본일 수 있음).")
+        return out
+    finally:
+        doc.close()
+
+
+# ---------------------------------------------------------------- 워드(DOCX)
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _w_para(p: ET.Element) -> str:
+    out = []
+    for el in p.iter():
+        if el.tag == f"{_W}t":
+            out.append(el.text or "")
+        elif el.tag == f"{_W}tab":
+            out.append("\t")
+        elif el.tag in (f"{_W}br", f"{_W}cr"):
+            out.append("\n")
+    return "".join(out)
+
+
+def read_docx(data: bytes) -> list[Part]:
+    z = _zip(data, "워드")
+    if "word/document.xml" not in z.namelist():
+        raise ReadError("워드 본문을 찾지 못했습니다.")
+    root = safe_fromstring(_zread(z, "word/document.xml"))
+    lines: list[str] = []
+    body = root.find(f"{_W}body")
+    for el in (body if body is not None else []):
+        if el.tag == f"{_W}p":
+            lines.append(_w_para(el))
+        elif el.tag == f"{_W}tbl":
+            for tr in el.iter(f"{_W}tr"):
+                cells = [" ".join(_w_para(p) for p in tc.iter(f"{_W}p")).strip() for tc in tr.findall(f"{_W}tc")]
+                lines.append(" | ".join(cells))
+    return [Part("\n".join(lines))]
+
+
+# ---------------------------------------------------------------- 엑셀(XLSX)
+_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+def read_xlsx(data: bytes) -> list[Part]:
+    z = _zip(data, "엑셀")
+    names = set(z.namelist())
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in names:
+        for si in safe_fromstring(_zread(z, "xl/sharedStrings.xml")).findall(f"{_S}si"):
+            shared.append("".join(t.text or "" for t in si.iter(f"{_S}t")))
+    # 시트 이름과 파일 연결
+    rels = {}
+    if "xl/_rels/workbook.xml.rels" in names:
+        for r in safe_fromstring(_zread(z, "xl/_rels/workbook.xml.rels")).findall(f"{_PR}Relationship"):
+            rels[r.get("Id")] = "xl/" + r.get("Target", "").lstrip("/").removeprefix("xl/")
+    sheets = []
+    if "xl/workbook.xml" in names:
+        for s in safe_fromstring(_zread(z, "xl/workbook.xml")).iter(f"{_S}sheet"):
+            target = rels.get(s.get(f"{_R}id"))
+            if target in names:
+                sheets.append((s.get("name") or target, target))
+    if not sheets:
+        sheets = [(n.rsplit("/", 1)[-1], n) for n in sorted(names, key=_num_key) if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
+    out = []
+    for title, name in sheets:
+        rows = []
+        for row in safe_fromstring(_zread(z, name)).iter(f"{_S}row"):
+            vals = []
+            for c in row.findall(f"{_S}c"):
+                t = c.get("t")
+                if t == "inlineStr":
+                    v = "".join(x.text or "" for x in c.iter(f"{_S}t"))
+                else:
+                    ve = c.find(f"{_S}v")
+                    v = ve.text if ve is not None and ve.text else ""
+                    if t == "s" and v.isdigit() and int(v) < len(shared):
+                        v = shared[int(v)]
+                if v.strip():
+                    vals.append(v.strip())
+            if vals:
+                rows.append(" | ".join(vals))
+        if rows:
+            out.append(Part("\n".join(rows), f"{title} 시트"))
+    return out
+
+
+# ---------------------------------------------------------------- 파워포인트(PPTX)
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+
+
+def read_pptx(data: bytes) -> list[Part]:
+    z = _zip(data, "파워포인트")
+    slides = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=_num_key)
+    out = []
+    for n in slides:
+        root = safe_fromstring(_zread(z, n))
+        paras = ["".join(t.text or "" for t in p.iter(f"{_A}t")) for p in root.iter(f"{_A}p")]
+        out.append(Part("\n".join(x for x in paras if x.strip()), f"{_num_key(n)}번 슬라이드"))
+    return out
+
+
+# ---------------------------------------------------------------- 한글(HWPX)
+_HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+
+
+def read_hwpx(data: bytes) -> list[Part]:
+    z = _zip(data, "한글(HWPX)")
+    names = sorted((n for n in z.namelist() if re.fullmatch(r"Contents/section\d+\.xml", n)), key=_num_key)
+    if not names:
+        raise ReadError("HWPX 안에서 본문을 찾지 못했습니다.")
+    lines: list[str] = []
+
+    def own_text(p: ET.Element) -> str:
+        return "".join("".join(t.itertext()) for run in p.findall(f"{_HP}run") for t in run.findall(f"{_HP}t"))
+
+    def cell_text(tc: ET.Element) -> str:
+        return " ".join(own_text(p).strip() for p in tc.iter(f"{_HP}p") if own_text(p).strip())
+
+    def walk(el: ET.Element):
+        for child in el:
+            if child.tag == f"{_HP}p":
+                t = own_text(child)
+                if t.strip():
+                    lines.append(t)
+                # 표는 행마다 "칸 | 칸 | 칸" 한 줄로
+                for run in child.findall(f"{_HP}run"):
+                    for tbl in run.findall(f"{_HP}tbl"):
+                        for tr in tbl.iter(f"{_HP}tr"):
+                            cells = [cell_text(tc) for tc in tr.findall(f"{_HP}tc")]
+                            if any(cells):
+                                lines.append(" | ".join(cells))
+            else:
+                walk(child)
+
+    for name in names:
+        walk(safe_fromstring(_zread(z, name)))
+    return [Part("\n".join(lines))]
+
+
+# ---------------------------------------------------------------- 한글(HWP 5.0)
+HWPTAG_PARA_TEXT = 67
+
+
+def _hwp_para_text(payload: bytes) -> str:
+    out = []
+    i, n = 0, len(payload) // 2
+    while i < n:
+        ch = struct.unpack_from("<H", payload, i * 2)[0]
+        if ch < 32:
+            if ch in (10, 13):
+                out.append("\n")
+                i += 1
+            elif ch == 9:
+                out.append("\t")
+                i += 8
+            elif ch in (1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
+                i += 8  # 확장·인라인 컨트롤은 8 WCHAR
+            else:
+                i += 1
+        else:
+            out.append(chr(ch))
+            i += 1
+    return "".join(out).strip()
+
+
+def _inflate(raw: bytes) -> bytes:
+    d = zlib.decompressobj(-15)
+    out = d.decompress(raw, MAX_INNER)
+    if d.unconsumed_tail:
+        raise ReadError("한글 문서 본문이 너무 큽니다.")
+    return out
+
+
+def read_hwp(data: bytes) -> list[Part]:
+    import olefile
+
+    try:
+        ole = olefile.OleFileIO(io.BytesIO(data))
+    except Exception:
+        raise ReadError("HWP 파일이 손상되었거나 예전 형식(HWP 97 이하)입니다.")
+    try:
+        if not ole.exists("FileHeader"):
+            raise ReadError("HWP 파일이 아닙니다.")
+        props = struct.unpack_from("<I", ole.openstream("FileHeader").read(), 36)[0]
+        if props & 0x2:
+            raise ReadError("암호가 걸린 한글 문서는 읽을 수 없습니다.")
+        sections = sorted(
+            (e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
+            key=lambda e: int(e[1][7:] or 0),
+        )
+        if props & 0x4 or not sections:
+            raise ReadError("배포용(읽기 전용) 한글 문서는 읽을 수 없습니다.")
+        lines: list[str] = []
+        for entry in sections:
+            raw = ole.openstream(entry).read()
+            if props & 0x1:
+                raw = _inflate(raw)
+            pos = 0
+            while pos + 4 <= len(raw):
+                hdr = struct.unpack_from("<I", raw, pos)[0]
+                tag, size = hdr & 0x3FF, (hdr >> 20) & 0xFFF
+                pos += 4
+                if size == 0xFFF:
+                    size = struct.unpack_from("<I", raw, pos)[0]
+                    pos += 4
+                if tag == HWPTAG_PARA_TEXT:
+                    t = _hwp_para_text(raw[pos:pos + size])
+                    if t:
+                        lines.append(t)
+                pos += size
+        return [Part("\n".join(lines))]
+    finally:
+        ole.close()
+
+
+# ---------------------------------------------------------------- 텍스트
+def read_txt(data: bytes) -> list[Part]:
+    for enc in ("utf-8-sig", "cp949", "utf-16"):
+        try:
+            return [Part(data.decode(enc))]
+        except UnicodeDecodeError:
+            continue
+    return [Part(data.decode("utf-8", errors="replace"))]
+
+
+READERS = {
+    "pdf": read_pdf, "docx": read_docx, "xlsx": read_xlsx, "pptx": read_pptx,
+    "hwpx": read_hwpx, "hwp": read_hwp, "txt": read_txt,
+}
