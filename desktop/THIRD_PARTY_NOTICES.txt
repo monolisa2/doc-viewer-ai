@@ -1,0 +1,32 @@
+모아찾기에 함께 들어 있는 다른 사람·단체의 프로그램과 사용 조건
+====================================================================
+아래 프로그램들은 각자의 사용 조건(라이선스)에 따라 함께 배포됩니다.
+정확한 전문은 각 프로젝트 누리집에서 볼 수 있습니다.
+
+실행 파일로 함께 들어 있는 것
+- FFmpeg (imageio-ffmpeg 가 내려받는 빌드) — GPL v3 로 빌드된 실행 파일입니다. 모아찾기는 이것을
+  별도 프로그램으로 실행만 합니다(화면 녹화, 동영상 합치기). 소스: https://ffmpeg.org
+- 7-Zip (7z.exe, 7z.dll) — GNU LGPL. 일부(RAR 풀기 코드)는 unRAR 제한 조건이 붙습니다:
+  RAR 형식을 "만드는" 프로그램을 만드는 데 쓸 수 없습니다. https://www.7-zip.org
+- PDFium (pypdfium2) — BSD-3-Clause / Apache-2.0. https://pdfium.googlesource.com/pdfium
+- ONNX Runtime — MIT. https://onnxruntime.ai
+- Microsoft Edge WebView2 (Windows 에 설치된 것을 사용) — Microsoft 사용 조건.
+
+내장 모델
+- multilingual-e5-small (Xenova 변환본) — MIT. https://huggingface.co/intfloat/multilingual-e5-small
+
+글꼴
+- Freesentation(프리젠테이션) — SIL Open Font License 1.1.
+
+파이썬 꾸러미
+- Python — PSF License            - NumPy — BSD-3-Clause
+- tokenizers — Apache-2.0         - Pillow — MIT-CMU (HPND)
+- pypdf — BSD-3-Clause            - cryptography — Apache-2.0 / BSD-3-Clause
+- py7zr — LGPL-2.1-or-later       - olefile — BSD-2-Clause
+- xlrd — BSD-3-Clause             - defusedxml — PSF License
+- pywebview — BSD-3-Clause        - pystray — LGPL-3.0
+- soundcard — BSD-3-Clause        - imageio-ffmpeg — BSD-2-Clause
+- yt-dlp — Unlicense (일반용에만 들어 있습니다. 회사용에는 들어 있지 않습니다.)
+
+이 목록은 빌드에 쓰인 꾸러미 기준으로 사람이 정리한 것입니다. 회사에서 배포하기 전에
+법무·보안 담당자가 한 번 확인하시기를 권합니다.

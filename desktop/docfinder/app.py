@@ -51,7 +51,28 @@ def build(pick_folder=None, ui=None) -> App:
         except Exception as e:  # 모델이 없어도 키워드 검색은 된다
             if sys.stderr:
                 print(f"[moafinder] 뜻 검색 모델을 불러오지 못했습니다: {type(e).__name__}", file=sys.stderr)
-    return App(store, embedder, pick_folder=pick_folder, ui=ui)
+    return App(store, embedder, pick_folder=pick_folder, ui=ui, policy=load_policy())
+
+
+def load_policy() -> dict:
+    """회사에서 미리 정해 두는 값. 실행 파일 옆 policy.json (또는 MOAFINDER_POLICY)에,
+    회사용 빌드에 들어 있는 policy.work.json 을 더한다(끄는 기능은 합친다). 없으면 빈 값."""
+    def load(c):
+        try:
+            if c and Path(c).is_file():
+                v = json.loads(Path(c).read_text(encoding="utf-8-sig"))
+                return v if isinstance(v, dict) else {}
+        except (OSError, ValueError):
+            pass
+        return {}
+
+    built = load(Path(sys._MEIPASS) / "policy.work.json") if getattr(sys, "_MEIPASS", None) else {}
+    own = load(os.environ.get("MOAFINDER_POLICY")) or load(Path(sys.executable).parent / "policy.json")
+    out = {**built, **own}
+    disable = sorted({str(x) for x in (built.get("disable") or [])} | {str(x) for x in (own.get("disable") or [])})
+    if disable:
+        out["disable"] = disable
+    return out
 
 
 class WindowUI:
@@ -62,14 +83,25 @@ class WindowUI:
         self.main = None
         self.over = None
         self.overlay_url = ""
+        self.visible = True
+        self.tray = None
 
     def hide(self):
         if self.main:
+            self.visible = False
             self.main.hide()
 
     def show(self):
         if self.main:
+            self.visible = True
             self.main.show()
+
+    def notify(self, text: str):
+        if self.tray:
+            try:
+                self.tray.notify(text, "모아찾기")
+            except Exception:
+                pass
 
     def overlay(self):
         self.over = self.webview.create_window("영역 선택", self.overlay_url, fullscreen=True, frameless=True, on_top=True, easy_drag=False)
@@ -105,30 +137,53 @@ def start_tray(app, ui, quit_app):
     return icon
 
 
-def start_hotkeys(actions: list[tuple[int, str, object]]) -> list[str]:
-    """Ctrl+Alt+글쇠 전역 단축키(Windows). 등록된 것의 이름을 돌려준다."""
-    if sys.platform != "win32":
-        return []
-    import ctypes
-    from ctypes import wintypes
+class Hotkeys:
+    """Ctrl+Alt+글쇠 전역 단축키(Windows). apply() 로 언제든 바꿔 등록한다."""
 
-    done: list[str] = []
-    ready = threading.Event()
+    WM_APP = 0x8000
 
-    def loop():
-        user32 = ctypes.windll.user32
-        for i, (vk, label, _) in enumerate(actions):
+    def __init__(self):
+        self.wanted: list[tuple[int, str, object]] = []
+        self.done: list[str] = []
+        self.tid = None
+        self.ready = threading.Event()
+
+    def apply(self, actions: list[tuple[int, str, object]]) -> list[str]:
+        if sys.platform != "win32":
+            return []
+        import ctypes
+        self.wanted = actions
+        self.ready.clear()
+        if self.tid is None:
+            threading.Thread(target=self._loop, daemon=True).start()
+        else:
+            ctypes.windll.user32.PostThreadMessageW(self.tid, self.WM_APP, 0, 0)
+        self.ready.wait(2)
+        return list(self.done)
+
+    def _register(self, user32, count: int) -> int:
+        for i in range(count):
+            user32.UnregisterHotKey(None, i + 1)
+        self.done = []
+        for i, (vk, label, _) in enumerate(self.wanted):
             if user32.RegisterHotKey(None, i + 1, 0x0001 | 0x0002 | 0x4000, vk):  # ALT | CONTROL | NOREPEAT
-                done.append(label)
-        ready.set()
-        msg = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312 and 1 <= msg.wParam <= len(actions):  # WM_HOTKEY
-                threading.Thread(target=actions[msg.wParam - 1][2], daemon=True).start()
+                self.done.append(label)
+        self.ready.set()
+        return len(self.wanted)
 
-    threading.Thread(target=loop, daemon=True).start()
-    ready.wait(2)
-    return done
+    def _loop(self):
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        self.tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        msg = wintypes.MSG()
+        user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)  # 이 스레드의 메시지 대기열을 만든다
+        count = self._register(user32, 0)
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == self.WM_APP:
+                count = self._register(user32, count)
+            elif msg.message == 0x0312 and 1 <= msg.wParam <= len(self.wanted):  # WM_HOTKEY
+                threading.Thread(target=self.wanted[msg.wParam - 1][2], daemon=True).start()
 
 
 def main(argv=None) -> int:
@@ -142,6 +197,7 @@ def main(argv=None) -> int:
 
     if args.serve or args.browser:
         app = build()
+        app.ensure_inbox()
         app.start_background()
         _, url = serve(app, args.port)
         if args.url_file:
@@ -205,27 +261,33 @@ def main(argv=None) -> int:
         # 닫아도 트레이에 남아 단축키가 계속 되게 한다(설정에서 끌 수 있음).
         if quitting.is_set() or not app.tray or app.store.get("close_to_tray", "1") != "1":
             return True
-        ui.main.hide()
+        ui.hide()
         return False
 
+    ui.visible = not args.tray
     ui.main.events.closing += on_closing
     try:
         holder["tray"] = start_tray(app, ui, quit_app)
         app.tray = holder["tray"] is not None
+        ui.tray = holder["tray"]
     except Exception:
         app.tray = False
     if args.tray and not app.tray:
         threading.Timer(1.0, ui.show).start()  # 트레이를 못 띄우면 숨은 채로 남지 않게
+    hk = Hotkeys()
+    cap = app.capture
+    acts = {"region": lambda: cap.shot("region"), "full": lambda: cap.shot("full"), "window": lambda: cap.shot("window"), "recstop": cap.record_stop}
+
+    def apply_hotkeys() -> list[str]:
+        letters = app.hotkey_letters()
+        return hk.apply([(ord(letters[k]), f"Ctrl+Alt+{letters[k]} {name}", acts[k]) for k, _, name in app.HOTKEYS])
+
     try:
-        cap = app.capture
-        app.hotkeys = start_hotkeys([
-            (ord("A"), "Ctrl+Alt+A 영역 캡처", lambda: cap.shot("region")),
-            (ord("S"), "Ctrl+Alt+S 전체 캡처", lambda: cap.shot("full")),
-            (ord("W"), "Ctrl+Alt+W 창 캡처", lambda: cap.shot("window")),
-            (ord("R"), "Ctrl+Alt+R 녹화 멈춤", cap.record_stop),
-        ])
+        app.hotkeys = apply_hotkeys()
+        app.apply_hotkeys = apply_hotkeys
     except Exception:
         app.hotkeys = []
+    app.ensure_inbox()
     threading.Timer(0.5, app.start_background).start()
     webview.start()
     return 0

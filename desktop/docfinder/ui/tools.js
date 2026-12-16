@@ -23,7 +23,10 @@
       el.addEventListener("click", () => openEditor(it));
       g.appendChild(el);
     });
-    if (cap.waitNew && cap.items[0] && cap.items[0].name !== firstBefore) { cap.waitNew = false; openEditor(cap.items[0]); }
+    if (cap.waitNew && cap.items[0] && cap.items[0].name !== firstBefore) {
+      cap.waitNew = false;
+      if ((await api("/api/settings")).afterCapture === "clip") toast("찍어서 클립보드에 넣었어요."); else openEditor(cap.items[0]);
+    }
   }
 
   async function shoot(mode) {
@@ -34,6 +37,7 @@
       if (!r.ok) return toast(r.error || "찍지 못했습니다.");
       if (r.pending) { cap.waitNew = true; return; }
       await loadCaptures();
+      if (!r.crop && (await api("/api/settings")).afterCapture === "clip") return toast(r.copied ? "찍어서 클립보드에 넣었어요." : "찍어서 저장했어요.");
       await openEditor(r.item, r.crop ? "crop" : null);
       toast(r.crop ? "쓸 부분을 끌어서 잘라 주세요." : r.copied ? "찍어서 클립보드에도 넣었어요." : "찍었어요.");
     } finally { cap.busy = false; }
@@ -462,11 +466,25 @@
     $("setOut").textContent = r.outDir;
     $("setAuto").checked = r.autostart; $("setAuto").disabled = !r.canAutostart;
     $("setTray").checked = r.closeToTray; $("setTray").disabled = !r.tray;
+    $("setAfter").value = r.afterCapture;
+    $("setOcr").checked = r.ocrScans && r.canOcr; $("setOcr").disabled = !r.canOcr;
+    $("keyList").innerHTML = Object.entries(r.hotkeyNames).map(([k, name]) => `<label>${esc(name)}<span>Ctrl+Alt+</span><input data-key="${k}" maxlength="1" value="${esc(r.hotkeys[k])}" ${r.canHotkeys ? "" : "disabled"} aria-label="${esc(name)} 글쇠"></label>`).join("");
+    $("setOutBtn").hidden = r.outDirLocked;
     $("setNote").textContent = r.canAutostart ? "" : "자동 시작과 트레이는 설치한 Windows 프로그램에서만 켤 수 있어요.";
   }
   const setOpt = async (body) => { const r = await api("/api/settings", body); if (!r.ok) toast(r.error); loadSettings(r); };
   $("setAuto").addEventListener("change", () => setOpt({ autostart: $("setAuto").checked }));
   $("setTray").addEventListener("change", () => setOpt({ closeToTray: $("setTray").checked }));
+  $("noticesBox").addEventListener("toggle", async () => { if ($("noticesBox").open && !$("noticesText").textContent) $("noticesText").textContent = (await api("/api/notices")).text; });
+  $("setAfter").addEventListener("change", () => setOpt({ afterCapture: $("setAfter").value }));
+  $("setOcr").addEventListener("change", () => setOpt({ ocrScans: $("setOcr").checked }));
+  $("keyList").addEventListener("change", async (e) => {
+    const inp = e.target.closest("[data-key]"); if (!inp) return;
+    const r = await api("/api/settings", { hotkeys: { [inp.dataset.key]: inp.value } });
+    $("keyError").hidden = r.ok; $("keyError").textContent = r.error || "";
+    if (r.ok) toast("단축키를 바꿨어요.");
+    loadSettings(r); window.Moa.refresh();
+  });
   $("setOutBtn").addEventListener("click", async () => {
     const s = await api("/api/settings");
     const path = s.canPick ? "pick" : prompt("결과를 저장할 폴더 경로", s.outDir);
@@ -513,6 +531,12 @@
     if (note.timer) await flushNote();
     const r = await api("/api/note/save", { title: "", body: "", pinned: false });
     await openNote(r.id); $("noteBody").focus();
+  });
+  $("noteExport").addEventListener("click", async () => {
+    if (note.timer) await flushNote();
+    const r = await api("/api/notes/export", {});
+    if (!r.ok) return toast(r.error);
+    toast(`메모 ${r.count}개를 텍스트 파일로 저장했어요.`); openFile(r.folder, false);
   });
   $("noteTitle").addEventListener("input", touchNote);
   $("noteBody").addEventListener("input", touchNote);

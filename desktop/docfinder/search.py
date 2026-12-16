@@ -117,6 +117,13 @@ class Hit:
     kw: float
 
 
+# 화면의 종류 단추 하나가 여러 형식을 묶는다.
+KIND_GROUPS = {
+    "hwp": {"hwp", "hwpx"}, "word": {"docx", "doc"}, "excel": {"xlsx", "xls"}, "ppt": {"pptx", "ppt"},
+    "mail": {"mail"}, "txt": {"txt", "html"}, "pdf": {"pdf"},
+}
+
+
 class Searcher:
     def __init__(self, store: Store, embedder: Embedder | None):
         self.store = store
@@ -159,8 +166,9 @@ class Searcher:
                 scores[r["id"]] = scores.get(r["id"], 0) + (1 + math.log(max(tf, 1))) * idf
         return scores
 
-    def search(self, query: str, kind: str | None = None, limit_files: int = 20) -> dict:
+    def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0) -> dict:
         t0 = time.time()
+        kinds = KIND_GROUPS.get(kind or "") or ({kind} if kind else None)
         query = query.strip()
         terms = terms_of(query)
         flat_terms = [flatten(t) for t in terms]
@@ -172,7 +180,7 @@ class Searcher:
         if self.embedder and len(self._ids) and query:
             qv = self.embedder.encode([query], "query")[0]
             sims = rescale(self._mat @ qv)
-            top = np.argsort(-sims)[:300]
+            top = np.argsort(-sims)[:900 if (kinds or since) else 300]
             vec_scores = {int(self._ids[i]): float(sims[i]) for i in top if sims[i] > 0.2}
 
         kw = self._keyword(flat_terms)
@@ -181,7 +189,7 @@ class Searcher:
         # 섞기: 뜻 유사도(0~1) 0.6 + 키워드(최고점 기준 0~1) 0.4. 키워드만 있는 조각은 유사도를 따로 계산.
         cand = set(vec_scores) | set(kw)
         if not cand:
-            return self._result(query, terms, [], [], self._name_hits(flat_terms, kind), t0)
+            return self._result(query, terms, [], [], self._name_hits(flat_terms, kinds, since), t0)
         if qv is not None:
             missing = [c for c in kw if c not in vec_scores]
             if missing:
@@ -196,7 +204,7 @@ class Searcher:
         hits = []
         for cid in cand:
             m = meta.get(cid)
-            if m is None or (kind and m["kind"] != kind):
+            if m is None or (kinds and m["kind"] not in kinds) or m["mtime"] < since:
                 continue
             v = max(vec_scores.get(cid, 0.0), 0.0)
             k = kw.get(cid, 0.0) / kw_max
@@ -224,7 +232,7 @@ class Searcher:
         ranked = sorted(files.values(), key=lambda f: -f["score"])
 
         summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
-        return self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kind), t0)
+        return self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)
 
     def _summary(self, query, qv, terms, hits, meta) -> list[dict]:
         """상위 조각의 문장 중 질문과 가장 가까운 문장을 골라 출처와 함께 돌려준다(뽑아 요약)."""
@@ -270,15 +278,18 @@ class Searcher:
                 break
         return out
 
-    def _name_hits(self, flat_terms: list[str], kind: str | None) -> list[dict]:
+    def _name_hits(self, flat_terms: list[str], kinds: set | None, since: float = 0) -> list[dict]:
         """파일 이름에 낱말이 들어간 파일(내용과 상관없이)."""
         if not flat_terms:
             return []
         where = " AND ".join("flat_name LIKE ?" for _ in flat_terms)
         args = [f"%{t}%" for t in flat_terms]
-        if kind:
-            where += " AND kind = ?"
-            args.append(kind)
+        if kinds:
+            where += f" AND kind IN ({','.join('?' * len(kinds))})"
+            args += sorted(kinds)
+        if since:
+            where += " AND mtime >= ?"
+            args.append(since)
         rows = self.store.q(f"SELECT id, path, name, kind, mtime, size FROM files WHERE {where} ORDER BY mtime DESC LIMIT 20", args)
         return [dict(r) for r in rows]
 

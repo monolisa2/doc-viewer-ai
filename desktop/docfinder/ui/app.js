@@ -11,11 +11,12 @@
     return res.json();
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", xlsx: "엑셀", pptx: "PPT", txt: "텍스트" };
-  const FILTERS = [["", "전체"], ["hwp", "한글(HWP)"], ["hwpx", "한글(HWPX)"], ["pdf", "PDF"], ["docx", "워드"], ["xlsx", "엑셀"], ["pptx", "파워포인트"], ["txt", "텍스트"]];
+  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", doc: "워드", xlsx: "엑셀", xls: "엑셀", pptx: "PPT", ppt: "PPT", mail: "메일", html: "웹문서", txt: "텍스트" };
+  const FILTERS = [["", "전체"], ["hwp", "한글"], ["pdf", "PDF"], ["word", "워드"], ["excel", "엑셀"], ["ppt", "파워포인트"], ["mail", "메일"], ["txt", "텍스트"]];
+  const PERIODS = [[0, "기간 전체"], [7, "최근 1주"], [30, "최근 1달"], [365, "최근 1년"]];
   const EXAMPLES = ["계약 기간이 언제까지야?", "연차 휴가는 며칠", "올해 부서별 예산", "지난 회의에서 정한 것"];
 
-  let state = { kind: "", mode: "content", terms: [], status: null, sel: null, lastQuery: "" };
+  let state = { kind: "", days: 0, mode: "content", terms: [], status: null, sel: null, lastQuery: "" };
   const fmtSize = (n) => n < 1024 ? `${n}B` : n < 1048576 ? `${(n / 1024).toFixed(0)}KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)}MB` : `${(n / 1073741824).toFixed(2)}GB`;
   const hooks = { status: [], show: [] };
 
@@ -55,12 +56,23 @@
   });
 
   // ───────── 찾기
-  $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("");
+  $("kinds").innerHTML = FILTERS.map(([k, label]) => `<button type="button" class="chip${k === "" ? " on" : ""}" role="radio" aria-checked="${k === ""}" data-kind="${k}">${label}</button>`).join("")
+    + `<span class="chip-sep"></span><select id="period" class="chip-select" aria-label="고친 기간">${PERIODS.map(([d, l]) => `<option value="${d}">${l}</option>`).join("")}</select>`;
   $("kinds").addEventListener("click", (e) => {
     const b = e.target.closest(".chip"); if (!b) return;
     state.kind = b.dataset.kind;
-    document.querySelectorAll(".chip").forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", c === b); });
+    document.querySelectorAll("#kinds .chip").forEach((c) => { c.classList.toggle("on", c === b); c.setAttribute("aria-checked", c === b); });
     if (state.lastQuery) search(state.lastQuery);
+  });
+  $("period").addEventListener("change", () => { state.days = Number($("period").value); if (state.lastQuery) search(state.lastQuery); });
+  async function loadHistory() {
+    const r = await api("/api/history");
+    const box = $("history"); box.hidden = !(r.items || []).length;
+    box.innerHTML = `<span class="label">최근에 찾은 것</span>` + (r.items || []).map((x) => `<button type="button" class="example solid">${esc(x)}</button>`).join("") + `<button type="button" class="link" data-clear>지우기</button>`;
+  }
+  $("history").addEventListener("click", async (e) => {
+    if (e.target.closest("[data-clear]")) { await api("/api/history/clear", {}); return loadHistory(); }
+    const b = e.target.closest(".example"); if (b) { $("q").value = b.textContent; search(b.textContent); }
   });
   $("examples").innerHTML = `<span class="label">이렇게 물어보세요</span>` + EXAMPLES.map((x) => `<button type="button" class="example">${esc(x)}</button>`).join("");
   $("examples").addEventListener("click", (e) => { const b = e.target.closest(".example"); if (b) { $("q").value = b.textContent; search(b.textContent); } });
@@ -73,6 +85,7 @@
     $("results").hidden = true;
     closePreview();
     refreshOnboard();
+    loadHistory();
   }
 
   let seq = 0;
@@ -92,7 +105,7 @@
       if (mine === seq) renderNames(q, r.files || []);
       return;
     }
-    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
+    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}&since=${state.days ? Math.floor(Date.now() / 1000) - state.days * 86400 : 0}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
     if (mine !== seq) return; // 더 새 검색이 있으면 버린다
     state.terms = r.terms || [];
     render(r);
@@ -240,6 +253,7 @@
   async function refresh() {
     const s = (state.status = await api("/api/status"));
     const ix = s.index, st = s.stats;
+    state.inbox = s.inbox; $("inboxPath").textContent = s.inbox + (s.inboxOn ? "" : " (지금은 찾을 폴더에서 빠져 있어요. 파일을 넣으면 다시 등록됩니다)");
     // 왼쪽 아래 상태
     $("indexState").innerHTML = ix.running
       ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
@@ -271,6 +285,7 @@
     }
     refreshOnboard();
     refreshRecent(st.ok);
+    document.querySelectorAll(".nav").forEach((b) => { if (s.disabled.includes(b.dataset.view)) b.hidden = true; });
     hooks.status.forEach((f) => f(s));
     return s;
   }
@@ -292,6 +307,46 @@
     $("recent").hidden = !(r.files || []).length;
   }
 
+  // ───────── 보관함: 창에 파일을 끌어다 놓거나 '파일 넣기'
+  const dropOk = (e) => Array.from(e.dataTransfer?.types || []).includes("Files") && !e.target.closest?.(".drop") && ["find", "folders"].some((v) => !$(`view-${v}`).hidden);
+  let veilN = 0;
+  async function inboxAdd(list) {
+    if (!list.length) return;
+    let ok = 0, unread = 0, fail = "";
+    for (const { file, rel } of list.slice(0, 500)) {
+      toast(`보관함에 넣는 중… ${ok + 1}/${list.length}`);
+      try {
+        const r = await (await fetch("/api/inbox/upload", { method: "POST", headers: { "X-Token": TOKEN, "X-Name": encodeURIComponent(file.name), "X-Rel": encodeURIComponent(rel || file.name) }, body: file })).json();
+        if (r.ok) { ok++; if (!r.readable) unread++; } else fail = r.error;
+      } catch { fail = "보관함에 넣지 못했습니다."; }
+    }
+    toast(fail && !ok ? fail : `보관함에 ${ok}개를 넣었어요. 곧 찾을 수 있습니다.${unread ? ` (${unread}개는 내용을 읽지 못하는 형식이라 이름으로만 찾아져요)` : ""}`);
+    setTimeout(refresh, 600);
+  }
+  async function dropped(e) {
+    const entries = Array.from(e.dataTransfer.items || []).map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.length) return Array.from(e.dataTransfer.files).map((f) => ({ file: f, rel: f.name }));
+    const out = [];
+    const walk = async (en, prefix) => {
+      if (en.isFile) { const f = await new Promise((ok, no) => en.file(ok, no)).catch(() => null); if (f) out.push({ file: f, rel: prefix + en.name }); return; }
+      const rd = en.createReader();
+      for (;;) { const batch = await new Promise((ok) => rd.readEntries(ok, () => ok([]))); if (!batch.length) break; for (const c of batch) await walk(c, `${prefix}${en.name}/`); }
+    };
+    for (const en of entries) await walk(en, "");
+    return out;
+  }
+  window.addEventListener("dragenter", (e) => { if (dropOk(e)) { veilN++; $("dropVeil").hidden = false; } });
+  window.addEventListener("dragleave", () => { if (veilN && --veilN === 0) $("dropVeil").hidden = true; });
+  window.addEventListener("dragover", (e) => { if (!e.target.closest?.(".drop")) e.preventDefault(); });
+  window.addEventListener("drop", async (e) => {
+    if (e.target.closest?.(".drop")) return;
+    e.preventDefault(); veilN = 0; const was = !$("dropVeil").hidden; $("dropVeil").hidden = true;
+    if (was) inboxAdd(await dropped(e));
+  });
+  $("inboxPick").addEventListener("click", () => $("inboxFiles").click());
+  $("inboxFiles").addEventListener("change", () => { inboxAdd(Array.from($("inboxFiles").files).map((f) => ({ file: f, rel: f.name }))); $("inboxFiles").value = ""; });
+  $("inboxOpen").addEventListener("click", () => openFile(state.inbox, false));
+
   window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh };
 
   // 색인·녹화·영역 선택 중에는 자주, 아닐 때는 가끔 상태를 본다.
@@ -303,4 +358,5 @@
     } catch { setTimeout(loop, 3000); }
   })();
   $("q").focus();
+  loadHistory();
 })();

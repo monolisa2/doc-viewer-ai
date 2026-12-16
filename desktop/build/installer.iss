@@ -3,6 +3,14 @@
 #if AppVer == ""
   #define AppVer "0.1.0"
 #endif
+#define Edition GetEnv("MOA_EDITION")
+#if Edition == "work"
+  #define SrcDir "..\dist-work\MoaFinder"
+  #define OutName "MoaFinder-Work-Setup"
+#else
+  #define SrcDir "..\dist\MoaFinder"
+  #define OutName "MoaFinder-Setup"
+#endif
 [Setup]
 AppId={{6C0B7B1E-5C0E-4E0A-9D2B-5A3B8C1F7E21}
 AppName=모아찾기
@@ -13,7 +21,7 @@ DefaultGroupName=모아찾기
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 OutputDir=..\dist
-OutputBaseFilename=MoaFinder-Setup-{#AppVer}
+OutputBaseFilename={#OutName}-{#AppVer}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -26,7 +34,7 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "desktopicon"; Description: "바탕 화면에 바로 가기 만들기"; Flags: unchecked
 
 [Files]
-Source: "..\dist\MoaFinder\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "{#SrcDir}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{group}\모아찾기"; Filename: "{app}\MoaFinder.exe"
