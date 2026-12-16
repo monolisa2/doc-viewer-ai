@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
+  { href: "/convert", label: "파일 변환" },
   { href: "/docs", label: "내 문서" },
   { href: "/chat", label: "질문" },
   { href: "/settings", label: "설정" },
