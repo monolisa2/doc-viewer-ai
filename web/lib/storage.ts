@@ -56,4 +56,5 @@ export function getStorage(): FileStorage {
 export const originalKey = (userId: string, docId: string, ext: string) => `${userId}/${docId}/original.${ext}`;
 export const userPrefix = (userId: string) => userId;
 export const docPrefix = (userId: string, docId: string) => `${userId}/${docId}`;
-export const convPrefix = (userId: string, convId: string) => `${userId}/conversions/${convId}`;
+/** ownerPrefix: 회원은 userId, 비회원은 guests/{guestId} */
+export const convPrefix = (ownerPrefix: string, convId: string) => `${ownerPrefix}/conversions/${convId}`;

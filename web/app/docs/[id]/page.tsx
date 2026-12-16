@@ -8,7 +8,7 @@ export default async function DocPage({
   params, searchParams,
 }: { params: Promise<{ id: string }>; searchParams: Promise<{ page?: string }> }) {
   const session = await auth();
-  if (!session?.user?.id) redirect("/");
+  if (!session?.user?.id) redirect("/login");
   const { id } = await params;
   const { page } = await searchParams;
   if (!isUuid(id)) notFound();
