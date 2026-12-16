@@ -18,6 +18,10 @@
 글꼴
 - Freesentation(프리젠테이션) — SIL Open Font License 1.1.
 
+한글 문서 변환
+- rhwp(@rhwp/core) — MIT License, Copyright (c) 2025-2026 Edward Kim.
+  함께 들어 있는 부품의 고지는 docfinder/ui/vendor/rhwp/THIRD_PARTY_LICENSES.md 에 있습니다.
+
 파이썬 꾸러미
 - Python — PSF License            - NumPy — BSD-3-Clause
 - tokenizers — Apache-2.0         - Pillow — MIT-CMU (HPND)

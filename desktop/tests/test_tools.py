@@ -474,3 +474,46 @@ def test_rename_inside_and_custom_name(tmp_path):
     with pytest.raises(ToolError):
         rename_inside(out, str(tmp_path / "밖.txt"), "x")   # 결과 폴더 밖은 안 됨
     assert rename_inside(out, str(t), "..\\..\\밖으로").parent == out / "PDF"
+
+
+def test_convert_svg_pages_and_save(tmp_path):
+    """한글 문서 쪽 그림 → PDF(이 PC의 Edge·Chrome 로 인쇄), 화면에서 만든 한글 파일 받아 두기."""
+    import json
+    from docfinder import convert
+    from docfinder.tools import Jobs
+    assert "<script" not in convert.clean_svg('<svg><script>x()</script><image href="http://a/b" onload="y()"/></svg>')
+    assert 'href="#"' in convert.clean_svg('<svg><image href="http://a/b"/></svg>')
+    jobs = Jobs(tmp_path / "work", lambda: tmp_path / "out")
+    j = jobs.new()
+    jobs.upload(j, "가짜.hwp", "가짜.hwp", io.BytesIO(b"not hwp"), 7)
+    assert not jobs.run(j, "conv.save", {})["ok"]
+    j = jobs.new()
+    jobs.upload(j, "보고서.hwpx", "보고서.hwpx", io.BytesIO(b"PK\x03\x04rest"), 8)
+    r = jobs.run(j, "conv.save", {"name": "새 이름"})
+    assert r["ok"] and r["outputs"][0]["name"] == "새 이름.hwpx"
+    j = jobs.new()
+    jobs.upload(j, "x.txt", "x.txt", io.BytesIO(b"hi"), 2)
+    assert not jobs.run(j, "conv.topdf", {})["ok"]
+    if not convert.find_browser():
+        pytest.skip("Edge·Chrome 없음")
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="793.7" height="1122.5" viewBox="0 0 793.7 1122.5"><text x="80" y="120" font-size="24">Meeting notes 48213</text></svg>'
+    data = json.dumps([svg, svg]).encode()
+    j = jobs.new()
+    jobs.upload(j, "회의록.hwp.svgpages", "", io.BytesIO(data), len(data))
+    r = jobs.run(j, "conv.topdf", {})
+    assert r["ok"], r
+    assert r["outputs"][0]["name"] == "회의록.pdf"
+    import pypdfium2
+    doc = pypdfium2.PdfDocument(r["outputs"][0]["path"])
+    assert len(doc) == 2 and "48213" in doc[0].get_textpage().get_text_range()
+    doc.close()
+
+
+def test_convert_office_when_available(tmp_path):
+    from docfinder import convert
+    if not (convert.find_soffice() or convert.has_office("word")):
+        pytest.skip("MS Office·LibreOffice 없음")
+    src = Path(__file__).parent / "fixtures" / "용역계약서_가상.doc"
+    out = tmp_path / "o.pdf"
+    convert.office_to_pdf(src, out)
+    assert out.read_bytes()[:4] == b"%PDF"

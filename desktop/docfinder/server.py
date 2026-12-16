@@ -456,7 +456,7 @@ def make_handler(app: App):
                 if not secrets.compare_digest(k, app.token):
                     return self._json({"error": "unauthorized"}, 401)
                 data = data.replace(b"__TOKEN__", app.token.encode())
-            ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+            ctype = {".wasm": "application/wasm", ".js": "text/javascript", ".css": "text/css"}.get(f.suffix.lower()) or mimetypes.guess_type(f.name)[0] or "application/octet-stream"
             if ctype.startswith("text/") or ctype.endswith("javascript"):
                 ctype += "; charset=utf-8"
             self._send(200, data, ctype)

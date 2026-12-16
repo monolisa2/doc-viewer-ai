@@ -16,6 +16,8 @@ import zipfile
 from pathlib import Path
 
 from . import winapi
+from . import convert
+from .convert import ConvertError
 from .extract import PDFIUM, pdfium_locked
 
 MAX_UPLOAD = 1024 * 1024 * 1024      # 파일 하나 1GB
@@ -1160,7 +1162,7 @@ class Jobs:
                 files = [files[i] for i in order]
             outs, folder = self._run(files, op, opts)
             return {"ok": True, "outputs": [describe(p) for p in outs[:200]], "count": len(outs), "folder": str(folder)}
-        except ToolError as e:
+        except (ToolError, ConvertError) as e:
             return {"ok": False, "error": str(e)}
         except Exception as e:
             return {"ok": False, "error": f"처리하지 못했습니다({type(e).__name__})."}
@@ -1188,6 +1190,41 @@ class Jobs:
                 if not f["name"].lower().endswith(".pdf"):
                     raise ToolError(f"PDF 파일만 넣어 주세요: {f['name']}")
 
+        conv_dir = self._out() / "변환"
+        if op == "conv.topdf":
+            outs = []
+            for f in files:
+                low = f["name"].lower()
+                if low.endswith(".svgpages"):       # 화면에서 rhwp 가 그려 보낸 한글 문서의 쪽들
+                    out = unique_path(conv_dir, nm(Path(f["name"][:-len(".svgpages")]).stem, ".pdf", one))
+                    convert.svgpages_to_pdf(f["path"], out)
+                elif Path(low).suffix in convert.OFFICE_EXT:
+                    out = unique_path(conv_dir, nm(Path(f["name"]).stem, ".pdf", one))
+                    convert.office_to_pdf(f["path"], out)
+                else:
+                    raise ToolError(f"PDF로 바꿀 수 없는 형식입니다: {f['name']}")
+                outs.append(out)
+            return outs, conv_dir
+        if op == "conv.pdf2docx":
+            need_pdf(files)
+            outs = []
+            for f in files:
+                out = unique_path(conv_dir, nm(Path(f["name"]).stem, ".docx", one))
+                convert.pdf_to_docx(f["path"], out)
+                outs.append(out)
+            return outs, conv_dir
+        if op == "conv.save":                        # 화면에서 rhwp 가 만든 한글 파일을 받아 두기
+            outs = []
+            for f in files:
+                ext = Path(f["name"]).suffix.lower()
+                with open(f["path"], "rb") as fh:
+                    head = fh.read(8)
+                if not ((ext == ".hwpx" and head[:2] == b"PK") or (ext == ".hwp" and head[:4] == b"\xd0\xcf\x11\xe0")):
+                    raise ToolError("한글 파일로 만들지 못했습니다.")
+                out = unique_path(conv_dir, nm(Path(f["name"]).stem, ext, one))
+                shutil.copyfile(f["path"], out)
+                outs.append(out)
+            return outs, conv_dir
         if op == "pdf.merge":
             need_pdf(files)
             out = unique_path(pdf_dir, nm(f"{stem} 외 {len(files) - 1}개 합침", ".pdf"))
