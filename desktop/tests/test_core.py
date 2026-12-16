@@ -250,3 +250,44 @@ def test_no_outside_connections(tmp_path, docs, embedder, monkeypatch):
         httpd.shutdown()
         store.close()
     assert outside == []
+
+
+def test_inbox_and_instant_pickup(tmp_path, embedder, monkeypatch):
+    """보관함에 넣은 파일과, 지켜보는 폴더에 새로 생긴 파일이 몇 초 안에 찾아진다."""
+    import io
+    import time
+    monkeypatch.setenv("MOAFINDER_INBOX", str(tmp_path / "보관함"))
+    store = Store(tmp_path / "w" / "index.db")
+    a = App(store, embedder, auto_every=3600)
+    assert a.ensure_inbox() == tmp_path / "보관함" and a.ensure_inbox() is None
+    a.start_background()
+
+    def wait(q, name):
+        for _ in range(100):
+            if any(f["name"] == name for f in a.searcher.search(q)["files"]):
+                return True
+            time.sleep(0.2)
+        return False
+
+    try:
+        data = (SAMPLES / "용역계약서_가상.docx").read_bytes()
+        r = a.inbox_put("계약서.docx", "묶음/../계약서.docx", io.BytesIO(data), len(data))
+        assert r == {"ok": True, "name": "계약서.docx", "readable": True}
+        assert (tmp_path / "보관함" / "묶음" / "계약서.docx").is_file()
+        assert wait("지체상금", "계약서.docx")
+        assert a.inbox_put("그림.xyz", "", io.BytesIO(b"abc"), 3)["readable"] is False
+        # 탐색기로 그냥 넣은 파일도
+        time.sleep(1.2)
+        (tmp_path / "보관함" / "회식 장소.txt").write_text("이번 회식은 을지로 골뱅이 골목에서 합니다.", encoding="utf-8")
+        assert wait("골뱅이", "회식 장소.txt")
+        # 보관함을 뺐다가 파일을 넣으면 다시 등록된다
+        a.remove_folder(str((tmp_path / "보관함").resolve()))
+        assert a.status()["inboxOn"] is False
+        a.inbox_put("메모.txt", "", io.BytesIO("다시 등록".encode()), 13)
+        assert a.status()["inboxOn"] is True
+    finally:
+        a.watcher.stop()
+        time.sleep(2.5)
+        while a.indexer.status["running"]:
+            time.sleep(0.1)
+        store.close()

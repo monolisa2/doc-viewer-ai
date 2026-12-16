@@ -56,6 +56,14 @@ def unique_path(folder: Path, name: str) -> Path:
     return p
 
 
+def default_inbox_dir() -> Path:
+    """보관함: 파일을 넣기만 하면 바로 찾아지는 폴더."""
+    if os.environ.get("MOAFINDER_INBOX"):
+        return Path(os.environ["MOAFINDER_INBOX"])
+    docs = Path.home() / "Documents"
+    return (docs if docs.is_dir() else Path.home()) / "모아찾기 보관함"
+
+
 def default_out_dir() -> Path:
     if os.environ.get("MOAFINDER_OUT"):
         return Path(os.environ["MOAFINDER_OUT"])

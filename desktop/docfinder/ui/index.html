@@ -234,12 +234,20 @@
       <div class="page-head">
         <div>
           <h1>내 폴더</h1>
-          <p class="muted">여기 있는 폴더의 문서를 읽어 두고, 바뀐 파일은 10분마다 자동으로 다시 읽습니다.</p>
+          <p class="muted">여기 있는 폴더의 문서를 읽어 기억해 둡니다. 파일을 넣거나 고치면 몇 초 안에 알아채고 다시 읽습니다.</p>
         </div>
         <div class="head-actions">
           <button class="btn" id="reindex" data-testid="reindex">지금 다시 읽기</button>
           <button class="btn primary" id="addFolder" data-testid="add-folder">폴더 추가</button>
         </div>
+      </div>
+      <div class="card inbox" id="inboxCard" data-testid="inbox">
+        <div class="inbox-ico" aria-hidden="true">📥</div>
+        <div class="inbox-text"><strong>보관함</strong>
+          <p class="muted">이 폴더에 파일을 넣기만 하면 바로 찾을 수 있어요. 이 창 위로 파일을 끌어다 놓아도 여기에 복사됩니다(원본은 그대로).</p>
+          <p class="path" id="inboxPath"></p></div>
+        <div class="inbox-btns"><button class="btn" id="inboxOpen">폴더 열기</button><button class="btn primary" id="inboxPick" data-testid="inbox-pick">파일 넣기</button>
+          <input type="file" id="inboxFiles" multiple hidden></div>
       </div>
       <form class="path-form card" id="pathForm" hidden>
         <label for="pathInput">폴더 경로</label>
@@ -267,6 +275,7 @@
     </section>
   </main>
 </div>
+<div class="dropveil" id="dropVeil" hidden><div><span aria-hidden="true">📥</span><strong>여기에 놓으면 보관함에 넣어요</strong><p>넣은 문서는 곧바로 읽어서 찾을 수 있게 됩니다.</p></div></div>
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="app.js"></script>
 <script src="tools.js"></script>

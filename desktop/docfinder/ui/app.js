@@ -253,6 +253,7 @@
   async function refresh() {
     const s = (state.status = await api("/api/status"));
     const ix = s.index, st = s.stats;
+    state.inbox = s.inbox; $("inboxPath").textContent = s.inbox + (s.inboxOn ? "" : " (지금은 찾을 폴더에서 빠져 있어요. 파일을 넣으면 다시 등록됩니다)");
     // 왼쪽 아래 상태
     $("indexState").innerHTML = ix.running
       ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
@@ -305,6 +306,46 @@
     });
     $("recent").hidden = !(r.files || []).length;
   }
+
+  // ───────── 보관함: 창에 파일을 끌어다 놓거나 '파일 넣기'
+  const dropOk = (e) => Array.from(e.dataTransfer?.types || []).includes("Files") && !e.target.closest?.(".drop") && ["find", "folders"].some((v) => !$(`view-${v}`).hidden);
+  let veilN = 0;
+  async function inboxAdd(list) {
+    if (!list.length) return;
+    let ok = 0, unread = 0, fail = "";
+    for (const { file, rel } of list.slice(0, 500)) {
+      toast(`보관함에 넣는 중… ${ok + 1}/${list.length}`);
+      try {
+        const r = await (await fetch("/api/inbox/upload", { method: "POST", headers: { "X-Token": TOKEN, "X-Name": encodeURIComponent(file.name), "X-Rel": encodeURIComponent(rel || file.name) }, body: file })).json();
+        if (r.ok) { ok++; if (!r.readable) unread++; } else fail = r.error;
+      } catch { fail = "보관함에 넣지 못했습니다."; }
+    }
+    toast(fail && !ok ? fail : `보관함에 ${ok}개를 넣었어요. 곧 찾을 수 있습니다.${unread ? ` (${unread}개는 내용을 읽지 못하는 형식이라 이름으로만 찾아져요)` : ""}`);
+    setTimeout(refresh, 600);
+  }
+  async function dropped(e) {
+    const entries = Array.from(e.dataTransfer.items || []).map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+    if (!entries.length) return Array.from(e.dataTransfer.files).map((f) => ({ file: f, rel: f.name }));
+    const out = [];
+    const walk = async (en, prefix) => {
+      if (en.isFile) { const f = await new Promise((ok, no) => en.file(ok, no)).catch(() => null); if (f) out.push({ file: f, rel: prefix + en.name }); return; }
+      const rd = en.createReader();
+      for (;;) { const batch = await new Promise((ok) => rd.readEntries(ok, () => ok([]))); if (!batch.length) break; for (const c of batch) await walk(c, `${prefix}${en.name}/`); }
+    };
+    for (const en of entries) await walk(en, "");
+    return out;
+  }
+  window.addEventListener("dragenter", (e) => { if (dropOk(e)) { veilN++; $("dropVeil").hidden = false; } });
+  window.addEventListener("dragleave", () => { if (veilN && --veilN === 0) $("dropVeil").hidden = true; });
+  window.addEventListener("dragover", (e) => { if (!e.target.closest?.(".drop")) e.preventDefault(); });
+  window.addEventListener("drop", async (e) => {
+    if (e.target.closest?.(".drop")) return;
+    e.preventDefault(); veilN = 0; const was = !$("dropVeil").hidden; $("dropVeil").hidden = true;
+    if (was) inboxAdd(await dropped(e));
+  });
+  $("inboxPick").addEventListener("click", () => $("inboxFiles").click());
+  $("inboxFiles").addEventListener("change", () => { inboxAdd(Array.from($("inboxFiles").files).map((f) => ({ file: f, rel: f.name }))); $("inboxFiles").value = ""; });
+  $("inboxOpen").addEventListener("click", () => openFile(state.inbox, false));
 
   window.Moa = { TOKEN, $, api, esc, toast, show, openFile, fmtDate, fmtSize, hooks, state, refresh };
 

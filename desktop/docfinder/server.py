@@ -3,7 +3,7 @@
 보안:
 - 127.0.0.1 에만 묶고, Host 머리글이 127.0.0.1/localhost 가 아니면 거절한다(DNS 리바인딩 방지).
 - 모든 API는 실행할 때마다 새로 만드는 토큰(X-Token)이 있어야 한다 → 다른 웹사이트가 몰래 부를 수 없다.
-- 파일 열기는 색인에 들어 있는 경로와 결과 폴더(문서\\모아찾기) 아래만 허용한다.
+- 파일 열기는 색인에 들어 있는 경로와 결과 폴더(문서\\모아찾기) 아래, 보관함 폴더만 허용한다.
 - 그림 주소(<img src>)는 머리글을 못 붙이므로 /api/capture/ 의 GET 만 ?k= 토큰을 받는다.
 """
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -20,11 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
+from .extract import file_type
 from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
+from .watch import Watcher
 from . import winapi
-from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_out_dir, safe_name, unique_path
+from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_inbox_dir, default_out_dir, safe_name, unique_path
 
 UI_DIR = Path(__file__).parent / "ui"
 
@@ -42,6 +45,7 @@ class App:
         self.indexer = Indexer(store, embedder)
         self.searcher = Searcher(store, embedder)
         self.auto = AutoIndexer(self.indexer, auto_every)
+        self.watcher = Watcher(self.auto.kick)   # 폴더에 파일이 들어오면 몇 초 안에 다시 읽는다
         self.token = secrets.token_urlsafe(24)
         self.pick_folder = pick_folder  # 창에서 폴더 고르기(없으면 화면에서 경로를 직접 입력)
         self.capture = Capture(self.out_dir, grabber=grabber, ui=ui)
@@ -130,6 +134,51 @@ class App:
 
     def start_background(self):
         self.auto.start()
+        self.watcher.sync(self.store.folders())
+
+    # ---- 보관함: 넣기만 하면 찾아지는 폴더
+    def inbox_dir(self) -> Path:
+        return Path(self.policy.get("inbox") or default_inbox_dir())
+
+    def ensure_inbox(self, force: bool = False) -> Path | None:
+        """처음 실행할 때 보관함 폴더를 만들고 찾을 폴더에 넣는다. 사용자가 뺐으면 다시 넣지 않는다(force 제외)."""
+        if self.store.get("inbox_made") == "1" and not force:
+            return None
+        p = self.inbox_dir()
+        try:
+            p.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            return None
+        self.store.set("inbox_made", "1")
+        self.store.add_folder(str(p.resolve()))
+        if self.auto.is_alive():
+            self.watcher.sync(self.store.folders())
+        return p
+
+    def inbox_put(self, name: str, rel: str, stream, length: int) -> dict:
+        """창에 끌어다 놓은 파일을 보관함에 복사한다(원본은 그대로)."""
+        box = self.ensure_inbox(force=True) if str(self.inbox_dir().resolve()) not in self.store.folders() else self.inbox_dir()
+        if box is None:
+            raise ToolError("보관함 폴더를 만들지 못했습니다.")
+        parts = [safe_name(x) for x in re.split(r"[\\/]+", rel or "") if x and x not in (".", "..")][:-1][:8]
+        target = unique_path(box.joinpath(*parts), safe_name(name))
+        tmp = target.with_name(target.name + ".part~")
+        left = length
+        try:
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    buf = stream.read(min(left, 1024 * 1024))
+                    if not buf:
+                        break
+                    f.write(buf)
+                    left -= len(buf)
+            if left:
+                raise ToolError("파일을 받다가 끊겼습니다.")
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.auto.kick()
+        return {"ok": True, "name": target.name, "readable": file_type(target) is not None}
 
     # ---- API
     def status(self) -> dict:
@@ -138,6 +187,7 @@ class App:
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
             "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
             "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled),
+            "inbox": str(self.inbox_dir()), "inboxOn": str(self.inbox_dir().resolve()) in self.store.folders(),
             "video": dict(self.video.state), "dupes": {k: self.cleaner.state[k] for k in ("running", "done", "total")},
         }
 
@@ -150,21 +200,23 @@ class App:
         if not p.is_dir():
             return {"ok": False, "error": "폴더를 찾을 수 없습니다."}
         self.store.add_folder(str(p.resolve()))
+        self.watcher.sync(self.store.folders())
         self.auto.kick()
         return {"ok": True, "path": str(p.resolve())}
 
     def remove_folder(self, path: str) -> dict:
         self.store.remove_folder(path)
+        self.watcher.sync(self.store.folders())
         return {"ok": True}
 
     def _may_open(self, path: str) -> bool:
         if self.store.q("SELECT 1 FROM files WHERE path = ?", (path,)) or self.store.q("SELECT 1 FROM names WHERE path = ?", (path,)):
             return True
         try:
-            out, p = self.out_dir().resolve(), Path(path).resolve()
+            out, box, p = self.out_dir().resolve(), self.inbox_dir().resolve(), Path(path).resolve()
         except OSError:
             return False
-        return p == out or out in p.parents
+        return p == out or out in p.parents or p == box
 
     def open_path(self, path: str, reveal: bool) -> dict:
         if not self._may_open(path):
@@ -377,6 +429,16 @@ def make_handler(app: App):
                 except ToolError as e:
                     self.close_connection = True
                     return self._json({"ok": False, "error": str(e)}, 400)
+            if u.path == "/api/inbox/upload":
+                n = int(self.headers.get("Content-Length") or 0)
+                if n < 0 or n > MAX_UPLOAD:
+                    self.close_connection = True
+                    return self._json({"ok": False, "error": "파일이 너무 큽니다(1GB까지)."}, 413)
+                try:
+                    return self._json(app.inbox_put(unquote(self.headers.get("X-Name") or "파일"), unquote(self.headers.get("X-Rel") or ""), self.rfile, n))
+                except (ToolError, OSError) as e:
+                    self.close_connection = True
+                    return self._json({"ok": False, "error": str(e) if isinstance(e, ToolError) else "보관함에 넣지 못했습니다."}, 400)
             if u.path == "/api/capture/save":
                 data = self._raw(80 * 1024 * 1024)
                 if data is None:

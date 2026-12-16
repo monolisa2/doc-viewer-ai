@@ -197,6 +197,7 @@ def main(argv=None) -> int:
 
     if args.serve or args.browser:
         app = build()
+        app.ensure_inbox()
         app.start_background()
         _, url = serve(app, args.port)
         if args.url_file:
@@ -286,6 +287,7 @@ def main(argv=None) -> int:
         app.apply_hotkeys = apply_hotkeys
     except Exception:
         app.hotkeys = []
+    app.ensure_inbox()
     threading.Timer(0.5, app.start_background).start()
     webview.start()
     return 0
