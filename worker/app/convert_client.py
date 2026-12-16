@@ -19,14 +19,18 @@ class ConvertResult:
         shutil.rmtree(self.job_dir, ignore_errors=True)
 
 
-def run_job(op: str, data: bytes, ext: str, timeout: int | None = None) -> ConvertResult:
-    """op: office_to_pdf | hwp_extract. 입력 바이트를 작업 디렉터리에 두고 결과를 기다린다."""
+def run_job(op: str, data: bytes, ext: str, timeout: int | None = None, *, params: dict | None = None,
+            extra_files: dict[str, bytes] | None = None) -> ConvertResult:
+    """op: office_to_pdf | hwp_extract | extract. 입력 바이트를 작업 디렉터리에 두고 결과를 기다린다.
+    extract 는 params={"kind": ..., "pdf": <extra_files 의 이름>} 를 함께 보낸다."""
     timeout = timeout or config.CONVERT_TIMEOUT_SEC
     job_dir = Path(config.JOBS_DIR) / uuid.uuid4().hex
     job_dir.mkdir(parents=True)
     (job_dir / f"input.{ext}").write_bytes(data)
+    for name, content in (extra_files or {}).items():
+        (job_dir / Path(name).name).write_bytes(content)
     tmp = job_dir / "request.json.tmp"
-    tmp.write_text(json.dumps({"op": op, "input": f"input.{ext}", "timeout": timeout}))
+    tmp.write_text(json.dumps({**(params or {}), "op": op, "input": f"input.{ext}", "timeout": timeout}))
     tmp.rename(job_dir / "request.json")
 
     deadline = time.monotonic() + timeout + 30  # 변환기 대기열 여유

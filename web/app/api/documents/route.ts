@@ -22,8 +22,11 @@ const tooLarge = () => new HttpError(413, `파일이 너무 큽니다. 파일당
 // POST /api/documents — multipart 업로드(필드명 file). 검증 후 저장하고 queued 로 등록, 202.
 export const POST = handle(async (req: Request) => {
   const userId = await requireUserId();
-  const len = Number(req.headers.get("content-length") ?? 0);
-  if (len > env.maxUploadBytes + 1024 * 1024) throw tooLarge(); // 본문을 읽기 전에 거절
+  // 본문 크기를 모르면(청크 전송) 메모리에 끝없이 받게 되므로 거절하고, 크면 본문을 읽기 전에 거절한다.
+  const lenHeader = req.headers.get("content-length");
+  if (lenHeader == null) throw new HttpError(411, "파일 크기를 알 수 없는 업로드는 받을 수 없습니다.");
+  const len = Number(lenHeader);
+  if (!Number.isFinite(len) || len > env.maxUploadBytes + 1024 * 1024) throw tooLarge();
 
   let form: FormData;
   try {

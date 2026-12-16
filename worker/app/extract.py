@@ -5,7 +5,9 @@ import struct
 import zipfile
 import zlib
 from dataclasses import dataclass
-from xml.etree import ElementTree as ET
+from xml.etree import ElementTree as ET  # 요소 타입용
+
+from defusedxml.ElementTree import fromstring as safe_fromstring
 
 import pymupdf
 
@@ -33,24 +35,61 @@ def open_pdf(data: bytes) -> pymupdf.Document:
     return doc
 
 
+def _inside(inner, outer, slack: float = 2.0) -> bool:
+    return (inner[0] >= outer[0] - slack and inner[1] >= outer[1] - slack
+            and inner[2] <= outer[2] + slack and inner[3] <= outer[3] + slack)
+
+
+def _page_tables(page) -> list[tuple[tuple, str]]:
+    """쪽 안의 표를 마크다운으로(위치 포함). 표 찾기에 실패하면 빈 목록 — 일반 텍스트로만 처리한다."""
+    try:
+        found = page.find_tables()
+    except Exception:
+        return []
+    out = []
+    for t in found.tables:
+        try:
+            md = t.to_markdown(clean=False).strip()
+        except Exception:
+            continue
+        if md.count("\n") >= 2:  # 머리글 + 구분선 + 한 행 이상
+            out.append((tuple(t.bbox), md))
+    return out
+
+
 def pdf_blocks(data: bytes) -> tuple[list[Block], int]:
-    """쪽 단위로 텍스트를 뽑는다. 문단은 빈 줄로 구분한다."""
+    """쪽 단위로 텍스트를 뽑는다. 표는 마크다운 표 조각으로 따로 떼어 행·열 관계를 살린다.
+    같은 쪽의 문단과 표는 위에서 아래 순서를 지킨다."""
     doc = open_pdf(data)
     blocks: list[Block] = []
     try:
         for i, page in enumerate(doc):
             try:
-                parts = []
-                for b in page.get_text("blocks", sort=True):
-                    if b[6] == 0:  # 텍스트 블록
-                        t = re.sub(r"[ \t]+\n", "\n", b[4]).strip()
-                        if t:
-                            parts.append(t)
+                tables = _page_tables(page)
+                items: list[tuple[float, str, bool]] = [(bbox[1], md, True) for bbox, md in tables]
+                for b in page.get_text("dict", sort=True)["blocks"]:
+                    if b.get("type") != 0:  # 이미지 블록
+                        continue
+                    # 표 안의 줄은 표 조각에 이미 들어 있으므로 줄 단위로 걸러 낸다
+                    kept = [ln for ln in b["lines"] if not any(_inside(ln["bbox"], bbox) for bbox, _ in tables)]
+                    lines = ["".join(s["text"] for s in ln["spans"]) for ln in kept]
+                    t = re.sub(r"[ \t]+\n", "\n", "\n".join(lines)).strip()
+                    if t:
+                        items.append((kept[0]["bbox"][1], t, False))  # 표를 뺀 뒤 첫 줄의 위치로 순서를 정한다
             except Exception:
                 raise UserFacingError(f"PDF {i + 1}쪽을 읽지 못했습니다. 파일이 손상되었을 수 있습니다.")
-            text = "\n\n".join(parts)
-            if text:
-                blocks.append(Block(text=text, page=i + 1))
+            items.sort(key=lambda x: x[0])
+            text_parts: list[str] = []
+            for _, t, is_table in items:
+                if is_table:
+                    if text_parts:
+                        blocks.append(Block(text="\n\n".join(text_parts), page=i + 1))
+                        text_parts = []
+                    blocks.append(Block(text=t, page=i + 1, table=True))
+                else:
+                    text_parts.append(t)
+            if text_parts:
+                blocks.append(Block(text="\n\n".join(text_parts), page=i + 1))
         return blocks, doc.page_count
     finally:
         doc.close()
@@ -174,7 +213,7 @@ def hwpx_xml_blocks(data: bytes) -> list[Block]:
         info = z.getinfo(name)
         if info.file_size > 200 * 1024 * 1024:
             raise UserFacingError("HWPX 본문이 너무 큽니다.")
-        root = ET.fromstring(z.read(name))
+        root = safe_fromstring(z.read(name))
         loc = f"{si}구역"
 
         def walk(el: ET.Element):
@@ -206,6 +245,7 @@ def hwpx_xml_blocks(data: bytes) -> list[Block]:
 
 # ---------------------------------------------------------------- HWP 대체 수단: OLE BodyText 레코드 직접 파싱(pyhwp 방식)
 HWPTAG_PARA_TEXT = 67
+MAX_SECTION_BYTES = 200 * 1024 * 1024  # 압축을 푼 구역 하나의 상한(압축 폭탄 방지)
 
 
 def _hwp_para_text(payload: bytes) -> str:
@@ -233,6 +273,15 @@ def _hwp_para_text(payload: bytes) -> str:
     return "".join(out).strip()
 
 
+def _inflate(raw: bytes) -> bytes:
+    """HWP 본문(raw deflate)을 풀되, 압축을 푼 크기가 상한을 넘으면 멈춘다."""
+    d = zlib.decompressobj(-15)
+    out = d.decompress(raw, MAX_SECTION_BYTES)
+    if d.unconsumed_tail:
+        raise UserFacingError("한글 문서 본문이 너무 큽니다.")
+    return out
+
+
 def hwp_ole_blocks(data: bytes) -> list[Block]:
     import olefile
 
@@ -256,7 +305,7 @@ def hwp_ole_blocks(data: bytes) -> list[Block]:
         for si, entry in enumerate(sections, start=1):
             raw = ole.openstream(entry).read()
             if compressed:
-                raw = zlib.decompress(raw, -15)
+                raw = _inflate(raw)
             pos = 0
             while pos + 4 <= len(raw):
                 hdr = struct.unpack_from("<I", raw, pos)[0]

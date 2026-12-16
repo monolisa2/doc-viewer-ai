@@ -1,5 +1,6 @@
 """변환기 서비스. network_mode: none 컨테이너에서 실행한다(업로드 파일은 신뢰할 수 없는 입력).
-JOBS_DIR/<job>/request.json 을 집어 LibreOffice(DOCX·XLSX → PDF) 또는 rhwp(HWP·HWPX 텍스트 추출)를 돌리고
+JOBS_DIR/<job>/request.json 을 집어 LibreOffice(DOCX·XLSX → PDF), rhwp(HWP·HWPX 텍스트 추출),
+텍스트 추출(app.extract_job: PDF·XLSX·HWPX XML·HWP OLE)을 돌리고
 result.json 을 남긴다. 작업마다 타임아웃(기본 120초)을 걸고, 넘으면 프로세스 그룹을 통째로 죽인다."""
 import json
 import os
@@ -76,6 +77,32 @@ def hwp_extract(job: Path, inp: Path, timeout: int) -> dict:
     return {"ok": True, "output": out.name}
 
 
+def extract(job: Path, inp: Path, req: dict, timeout: int) -> dict:
+    """신뢰할 수 없는 파일의 텍스트 추출(pymupdf·openpyxl·XML·OLE)을 하위 프로세스로 돌린다."""
+    kind = str(req.get("kind", ""))
+    args = [sys.executable, "-m", "app.extract_job", kind, str(inp)]
+    if req.get("pdf"):
+        pdf = (job / req["pdf"]).resolve()
+        if job.resolve() not in pdf.parents:
+            return {"ok": False, "error": "잘못된 작업 요청"}
+        args.append(str(pdf))
+    out = job / "extract.json"
+    with out.open("wb") as f:
+        try:
+            code = run(args, timeout, Path(__file__).resolve().parent.parent, stdout=f)
+        except TimeoutError:
+            return {"ok": False, "error": f"문서 분석이 {timeout}초 안에 끝나지 않았습니다."}
+    if code != 0:
+        return {"ok": False, "error": "문서를 읽지 못했습니다. 파일이 손상되었을 수 있습니다."}
+    try:
+        res = json.loads(out.read_text())
+    except ValueError:
+        return {"ok": False, "error": "문서를 읽지 못했습니다. 파일이 손상되었을 수 있습니다."}
+    if not res.get("ok"):
+        return {"ok": False, "error": res.get("error") or "문서를 읽지 못했습니다."}
+    return {"ok": True, "output": out.name}
+
+
 def handle(job: Path):
     req = json.loads((job / "request.claimed").read_text())
     inp = (job / req["input"]).resolve()
@@ -85,6 +112,8 @@ def handle(job: Path):
         res = office_to_pdf(job, inp, int(req.get("timeout", 120)))
     elif req["op"] == "hwp_extract":
         res = hwp_extract(job, inp, int(req.get("timeout", 120)))
+    elif req["op"] == "extract":
+        res = extract(job, inp, req, int(req.get("timeout", 120)))
     else:
         res = {"ok": False, "error": "알 수 없는 작업"}
     tmp = job / "result.json.tmp"
