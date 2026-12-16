@@ -580,3 +580,38 @@ def test_slow_file_is_skipped(tmp_path, monkeypatch):
     assert st["ok"] == 10 and st["errors"] == 1
     assert "오래 걸려" in store.q("SELECT error FROM files WHERE name = '느린파일.txt'")[0]["error"]
     store.close()
+
+
+def test_doc_view_and_actions(tmp_path):
+    """문서 보기: PDF 쪽 그림, 보던 문서에서 바로 쪽 뽑기·그림 저장. 원본은 그대로다."""
+    from pypdf import PdfWriter
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    w = PdfWriter()
+    for _ in range(3):
+        w.add_blank_page(width=595, height=842)
+    src = docs / "보고서.pdf"
+    w.write(str(src))
+    (docs / "메모.txt").write_text("예산은 2억원입니다.", encoding="utf-8")
+    before = (src.read_bytes(), src.stat().st_mtime)
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    a.out_dir = lambda: tmp_path / "out"
+    a.jobs._out = a.out_dir
+    store.add_folder(str(docs))
+    a.indexer.run()
+    ids = {r["name"]: r["id"] for r in store.q("SELECT id, name FROM files")}
+    info = a.doc_info(ids["보고서.pdf"])
+    assert info["ok"] and info["view"] == "pdf" and info["pages"] == 3 and 1.3 < info["ratio"] < 1.5
+    assert a.doc_info(ids["메모.txt"])["view"] == "text" and not a.doc_info(9999)["ok"]
+    png = a.doc_page(ids["보고서.pdf"], 2)
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and Image.open(io.BytesIO(png)).width > 800
+    assert a.doc_page(ids["보고서.pdf"], 4) is None and a.doc_page(ids["메모.txt"], 1) is None
+    r = a.doc_act(ids["보고서.pdf"], "pdf.extract", {"pages": "2", "name": "보고서 2쪽"})
+    assert r["ok"] and r["outputs"][0]["name"] == "보고서 2쪽.pdf"
+    r = a.doc_act(ids["보고서.pdf"], "pdf.pageimage", {"pages": "3"})
+    assert r["ok"] and r["outputs"][0]["name"] == "보고서 3쪽.png"
+    assert not a.doc_act(ids["보고서.pdf"], "zip.extract", {})["ok"]      # 정해 둔 작업만
+    assert not a.doc_act(ids["보고서.pdf"], "pdf.extract", {"pages": "9"})["ok"]
+    assert (src.read_bytes(), src.stat().st_mtime) == before
+    store.close()
