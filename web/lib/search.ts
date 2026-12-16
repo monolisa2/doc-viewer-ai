@@ -1,8 +1,10 @@
-// 하이브리드 검색: 벡터(코사인) 상위 N + 트라이그램 키워드 상위 N → RRF(k=60) → 상위 K.
+// 하이브리드 검색: 벡터(코사인) 상위 N + 트라이그램 키워드 상위 N → RRF(k=60) → 후보 20개를 cross-encoder 로 재정렬 → 상위 K.
+// 재정렬을 끄거나(RERANK_PROVIDER=off) 실패하면 RRF 순서로 상위 K.
 // 모든 쿼리에 user_id 조건을 건다(다른 사용자 문서가 섞이지 않게 하는 유일한 장치).
 import { sql } from "./db";
 import { env } from "./env";
 import { embed, toPgVector } from "./embedding";
+import { rerankScores } from "./rerank";
 
 export type Excerpt = {
   chunkId: number;
@@ -15,7 +17,10 @@ export type Excerpt = {
   score: number;
   keywordScore: number;
   vectorDistance: number | null;
+  rerankScore?: number;
 };
+
+export type SearchOptions = { rerank?: boolean; finalK?: number };
 
 const RRF_K = 60;
 
@@ -48,9 +53,10 @@ export function keywordTerms(q: string): string[] {
   return [...out].slice(0, 12);
 }
 
-export async function hybridSearch(userId: string, question: string, documentIds?: string[]): Promise<Excerpt[]> {
+export async function hybridSearch(userId: string, question: string, documentIds?: string[], opts: SearchOptions = {}): Promise<Excerpt[]> {
   const topK = env.searchTopK;
-  const finalK = env.searchFinalK;
+  const finalK = opts.finalK ?? env.searchFinalK;
+  const useRerank = (opts.rerank ?? true) && env.rerankProvider !== "off";
   const [qvec] = await embed([question], "query");
   const vec = toPgVector(qvec);
   const terms = keywordTerms(question);
@@ -90,7 +96,7 @@ export async function hybridSearch(userId: string, question: string, documentIds
     cur.kw = r.score;
     fused.set(r.id, cur);
   });
-  const top = [...fused.entries()].sort((a, b) => b[1].rrf - a[1].rrf).slice(0, finalK);
+  const top = [...fused.entries()].sort((a, b) => b[1].rrf - a[1].rrf).slice(0, useRerank ? Math.max(finalK, env.rerankCandidates) : finalK);
   if (!top.length) return [];
 
   const ids = top.map(([id]) => id);
@@ -99,10 +105,19 @@ export async function hybridSearch(userId: string, question: string, documentIds
     FROM chunks c JOIN documents d ON d.id = c.document_id
     WHERE c.id = ANY(${ids}::bigint[]) AND c.user_id = ${userId} AND d.user_id = ${userId}`;
   const byId = new Map(rows.map((r) => [r.id, r]));
-  return top
+  let out: Excerpt[] = top
     .filter(([id]) => byId.has(id))
     .map(([id, s]) => {
       const r = byId.get(id)!;
       return { chunkId: id, ...r, score: s.rrf, keywordScore: s.kw, vectorDistance: s.dist };
     });
+  if (useRerank) {
+    const scores = await rerankScores(question, out.map((e) => e.content));
+    if (scores) {
+      // 점수가 같으면 원래(RRF) 순서를 지킨다
+      out = out.map((e, i) => ({ ...e, rerankScore: scores[i], i })).sort((a, b) => b.rerankScore - a.rerankScore || a.i - b.i)
+        .map(({ i: _i, ...e }) => e);
+    }
+  }
+  return out.slice(0, finalK);
 }

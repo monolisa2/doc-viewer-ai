@@ -39,9 +39,10 @@ export async function getOwner(create: boolean): Promise<Owner | null> {
 /** WHERE 절에 넣을 주인 조건. */
 export const ownerCond = (o: Owner) => (o.kind === "user" ? sql`user_id = ${o.id}` : sql`guest_id = ${o.id}`);
 
-/** 비회원 한도에 쓰는 키: 접속 IP(Caddy 또는 Next 서버가 붙인 X-Forwarded-For 첫 값), 없으면 비회원 ID. */
+/** 비회원 한도에 쓰는 키: 접속 IP(Cloudflare Tunnel 의 CF-Connecting-IP, 또는 Caddy·Next 서버가 붙인 X-Forwarded-For 첫 값), 없으면 비회원 ID. */
 export async function guestUsageKey(o: Owner) {
   const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim();
+  // cf-connecting-ip: Cloudflare Tunnel(cloudflared) 뒤에서 실제 접속 IP
+  const ip = h.get("cf-connecting-ip")?.trim() || h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim();
   return ip ? `ip:${sha(ip)}` : `g:${o.id}`;
 }

@@ -10,6 +10,7 @@ x-worker-image: &worker-image
     dockerfile: worker/Dockerfile
     args:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      RERANK_MODEL: ${RERANK_MODEL:-onnx-community/bge-reranker-v2-m3-ONNX}
 
 services:
   db:
@@ -35,6 +36,8 @@ services:
     command: ["python", "-m", "app.embed_server"]
     environment:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      RERANK_MODEL: ${RERANK_MODEL:-onnx-community/bge-reranker-v2-m3-ONNX}
+      RERANK_THREADS: ${RERANK_THREADS:-2}
     networks: [internal]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]

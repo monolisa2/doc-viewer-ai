@@ -55,6 +55,12 @@ export const env = {
   // 검색
   searchTopK: num(process.env.SEARCH_TOP_K, 20),
   searchFinalK: num(process.env.SEARCH_FINAL_K, 8),
+  // 검색 재정렬(리랭킹): local = embed 서비스의 /rerank(cross-encoder), off = 하이브리드(RRF) 순서 그대로
+  rerankProvider: (process.env.RERANK_PROVIDER === "off" ? "off" : "local") as "local" | "off",
+  // 기본은 로컬 embed 서비스(임베딩을 외부 API로 바꿔도 리랭커는 embed 서비스에서 돈다)
+  rerankUrl: process.env.RERANK_URL || ((process.env.EMBEDDING_PROVIDER ?? "local") === "local" && process.env.EMBEDDING_URL) || "http://embed:8001",
+  rerankCandidates: num(process.env.RERANK_CANDIDATES, 20),
+  rerankTimeoutMs: num(process.env.RERANK_TIMEOUT_SEC, 20) * 1000,
   // 개발용 로그인(운영에서는 절대 켜지 않는다)
   devLogin: process.env.AUTH_DEV_LOGIN === "1",
 };
