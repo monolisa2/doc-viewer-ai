@@ -16,3 +16,4 @@ imageio-ffmpeg>=0.5
 pystray>=0.19 ; sys_platform == "win32"
 soundcard>=0.4 ; sys_platform == "win32"
 anthropic>=0.60
+faster-whisper>=1.1

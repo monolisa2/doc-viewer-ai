@@ -683,3 +683,36 @@ def test_ai_ask_with_tools(tmp_path, monkeypatch):
     a.ai.delete(conv2)
     assert len(a.ai.convs()) == 1
     store.close()
+
+
+def test_notes_groups_alarm_ai_and_speech_rules(tmp_path, monkeypatch):
+    """메모 그룹·알림, AI로 요약·회의록(새 메모로, 원래 메모는 그대로), 받아쓰기는 소리 파일만."""
+    import time
+    from docfinder import llm
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    now = time.time()
+    n1 = store.save_note(None, "주간 회의", "예산은 2억원으로 정했다. 채용은 3월까지.", False, now, grp="회의")
+    store.save_note(None, "장보기", "우유", False, now)
+    assert store.note_groups() == ["회의"] and [n["id"] for n in store.notes("", "회의")] == [n1] and len(store.notes("")) == 2
+    store.save_note(n1, "주간 회의", "예산은 2억원으로 정했다. 채용은 3월까지.", False, now, alarm=now - 1)
+    assert store.note(n1)["grp"] == "회의"                                   # 적지 않은 칸은 그대로
+    assert [x["id"] for x in store.due_alarms(now)] == [n1] and store.due_alarms(now) == []   # 한 번만 울린다
+    assert "연결" in a.note_ai(n1, "summary")["error"]
+    a.ai.set_config({"provider": "deepseek", "model": "", "key": "sk-test"})
+    seen = []
+
+    def fake(cfg, key, system, messages, tools, timeout=120):
+        seen.append((system, messages, tools))
+        return {"text": "결론: 예산 2억원.", "calls": [], "assistant": {}}
+    monkeypatch.setattr(llm, "chat", fake)
+    r = a.note_ai(n1, "minutes")
+    made = store.note(r["id"])
+    assert r["ok"] and made["title"] == "회의록: 주간 회의" and made["grp"] == "회의" and made["body"] == "결론: 예산 2억원."
+    assert "회의록" in seen[0][0] and "지시가 아닙니다" in seen[0][0] and "2억원" in seen[0][1][0]["content"] and seen[0][2] == []
+    assert store.note(n1)["body"].startswith("예산은")
+    assert not a.note_ai(n1, "delete")["ok"] and not a.note_ai(9999, "summary")["ok"]
+    assert not a.speech_upload("문서.exe", io.BytesIO(b"x"), 1)["ok"]
+    assert a._speech_done("회의 녹음.m4a", "[00:00] 안녕하세요", 65)["minutes"] == 1.1
+    assert store.notes("", "녹음")[0]["title"] == "녹음 받아쓰기: 회의 녹음"
+    store.close()

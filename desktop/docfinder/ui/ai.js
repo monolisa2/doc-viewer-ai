@@ -36,6 +36,7 @@
     el.addEventListener("click", (e) => {
       const n = e.target.closest(".cite")?.dataset.n; if (!n) return;
       const c = (m.cites || []).find((x) => x.n === Number(n)); if (!c) return;
+      if (c.note) { show("notes"); return window.Moa.openNote?.(c.note); }
       window.Moa.openDoc({ id: c.file_id, name: c.name, kind: (c.name.split(".").pop() || "").toLowerCase(), path: "" }, c.text);
     });
     return el;

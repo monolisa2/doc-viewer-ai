@@ -197,6 +197,27 @@ class Agent:
         ctx["cites"].append({"n": n, "file_id": f_id, "name": name, "loc": loc or "", "page": int(m.group(1)) if m else 0, "text": text[:300]})
         return n
 
+    def _notes(self, ctx, query: str) -> list[str]:
+        """사용자가 적어 둔 메모(녹음 받아쓰기·회의록 포함)에서도 찾는다."""
+        from .search import terms_of
+        terms = [flatten(t) for t in terms_of(query) if len(t) >= 2][:8]
+        if not terms:
+            return []
+        rows = self.store.q("SELECT id, title, body, flat FROM notes WHERE " + " OR ".join("flat LIKE ?" for _ in terms) + " ORDER BY updated DESC LIMIT 200", [f"%{t}%" for t in terms])
+        scored = sorted(((sum(t in r["flat"] for t in terms), r) for r in rows), key=lambda x: -x[0])
+        out = []
+        for hit, r in scored[:3]:
+            if hit * 2 < len(terms):
+                break
+            body = r["body"]
+            pos = max(0, min((body.find(t) for t in terms_of(query) if t in body), default=0) - 200)
+            text = body[pos:pos + 1200]
+            name = f"메모: {r['title'] or body.strip().splitlines()[0][:30] if body.strip() else '제목 없음'}"
+            n = self._cite(ctx, 0, name, "", text)
+            ctx["cites"][-1]["note"] = r["id"]
+            out.append(f"[{n}] {name}\n{text}")
+        return out
+
     def _made(self, ctx, r: dict, what: str) -> str:
         if not r.get("ok"):
             return f"실패: {r.get('error') or '처리하지 못했습니다.'}"
@@ -240,9 +261,10 @@ class Agent:
             days = int(a.get("days") or 0)
             r = app.searcher.search(q, str(a.get("kind") or "") or None, since=time.time() - days * 86400 if days > 0 else 0, chunks=8)
             cs = r.get("chunks") or []
-            if not cs:
+            notes = self._notes(ctx, q)
+            if not cs and not notes:
                 return "찾은 발췌문이 없습니다."
-            return "\n\n".join(f"[{self._cite(ctx, c['file_id'], c['name'], c['loc'], c['text'])}] {c['name']} (file_id={c['file_id']}{', ' + c['loc'] if c['loc'] else ''})\n{c['text'][:1200]}" for c in cs)
+            return "\n\n".join(notes + [f"[{self._cite(ctx, c['file_id'], c['name'], c['loc'], c['text'])}] {c['name']} (file_id={c['file_id']}{', ' + c['loc'] if c['loc'] else ''})\n{c['text'][:1200]}" for c in cs])
         if name == "find_files":
             q = flatten(str(a.get("name") or ""))
             rec["file"] = str(a.get("name") or "")
