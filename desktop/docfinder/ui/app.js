@@ -298,7 +298,7 @@
   (async function loop() {
     try {
       const s = await refresh();
-      const busy = s.index.running || s.capture.rec.running || s.capture.rec.saving || s.capture.pending;
+      const busy = s.index.running || s.capture.rec.running || s.capture.rec.saving || s.capture.pending || s.video.running || s.dupes.running;
       setTimeout(loop, busy ? 700 : document.querySelector("#view-capture:not([hidden])") ? 1500 : 5000);
     } catch { setTimeout(loop, 3000); }
   })();

@@ -17,8 +17,11 @@
       <button class="nav" data-view="pdf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>PDF 도구</button>
       <button class="nav" data-view="zip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8"/><path d="M2 4h20v4H2zM10 12h4"/></svg>압축</button>
       <button class="nav" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M8.5 9h7M8.5 13h4"/></svg>메모</button>
+      <button class="nav" data-view="video"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/></svg>동영상 받기</button>
+      <button class="nav" data-view="clean"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>파일 정리</button>
       <div class="nav-sep"></div>
       <button class="nav" data-view="folders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>내 폴더</button>
+      <button class="nav" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>설정</button>
     </nav>
     <div class="rail-foot">
       <div class="index-state" id="indexState" data-testid="index-state"></div>
@@ -103,13 +106,19 @@
         <div class="cap-actions">
           <button class="tile" id="capRegion" data-testid="cap-region"><span class="tile-ico" aria-hidden="true">⛶</span><strong>영역 캡처</strong><span>끌어서 고른 부분만</span></button>
           <button class="tile" id="capFull" data-testid="cap-full"><span class="tile-ico" aria-hidden="true">🖥</span><strong>전체 화면</strong><span>보이는 화면 그대로</span></button>
-          <button class="tile" id="capRec" data-testid="cap-rec"><span class="tile-ico" aria-hidden="true">⏺</span><strong id="capRecLabel">움직이는 그림 녹화</strong><span id="capRecSub">GIF로 저장 · 최대 30초</span></button>
+          <button class="tile" id="capWindow" hidden><span class="tile-ico" aria-hidden="true">▣</span><strong>창 캡처</strong><span>맨 앞에 있는 창 하나만</span></button>
+          <button class="tile" id="capScroll" hidden><span class="tile-ico" aria-hidden="true">⇵</span><strong>스크롤 캡처</strong><span>긴 화면을 내려 가며 한 장으로</span></button>
+          <button class="tile" id="capRec" data-testid="cap-rec"><span class="tile-ico" aria-hidden="true">⏺</span><strong id="capRecLabel">화면 녹화</strong><span id="capRecSub">GIF 또는 동영상(MP4)</span></button>
           <div class="cap-opts card">
             <label>찍기 전 기다리기
               <select id="capDelay"><option value="0">바로</option><option value="3">3초</option><option value="5">5초</option></select>
             </label>
+            <label>녹화 형식
+              <select id="capKind"><option value="gif">GIF (30초까지)</option><option value="mp4">동영상 MP4</option></select>
+            </label>
+            <label title="동영상(MP4)일 때만. PC에 따라 안 될 수 있어요.">PC 소리도 담기 <input type="checkbox" id="capSound"></label>
             <label>녹화 길이
-              <select id="capSecs"><option value="5">5초</option><option value="10" selected>10초</option><option value="20">20초</option><option value="30">30초</option></select>
+              <select id="capSecs"><option value="5">5초</option><option value="10" selected>10초</option><option value="30">30초</option><option value="60">1분</option><option value="180">3분</option><option value="600">10분</option></select>
             </label>
           </div>
         </div>
@@ -125,12 +134,17 @@
           <select id="edSize" aria-label="굵기"><option value="3">가늘게</option><option value="6" selected>보통</option><option value="12">굵게</option></select>
           <button class="btn" id="edUndo" title="되돌리기 (Ctrl+Z)">되돌리기</button>
           <span class="ed-gap"></span>
+          <button class="btn" id="edOcr" hidden>글자 읽기</button>
           <button class="btn" id="edCopy" data-testid="ed-copy">복사</button>
           <button class="btn primary" id="edSave" data-testid="ed-save">저장</button>
           <button class="btn" id="edReveal">폴더에서 보기</button>
           <button class="btn danger" id="edDelete">지우기</button>
         </div>
-        <div class="ed-stage" id="edStage"><div class="ed-wrap" id="edWrap"><canvas id="edCanvas"></canvas><canvas id="edOver"></canvas><input id="edText" class="ed-text" hidden placeholder="글자를 쓰고 Enter"></div><img id="edGif" alt="" hidden></div>
+        <div class="ed-stage" id="edStage"><div class="ed-wrap" id="edWrap"><canvas id="edCanvas"></canvas><canvas id="edOver"></canvas><input id="edText" class="ed-text" hidden placeholder="글자를 쓰고 Enter"></div><img id="edGif" alt="" hidden><video id="edVideo" controls hidden></video></div>
+        <div class="card ocr-box" id="ocrBox" hidden>
+          <div class="ocr-head"><strong>그림에서 읽은 글자</strong><span class="muted" id="ocrNote"></span><button class="btn small primary" id="ocrCopy">글자 복사</button><button class="icon" id="ocrClose" aria-label="닫기">✕</button></div>
+          <textarea id="ocrText" aria-label="읽은 글자"></textarea>
+        </div>
       </div>
     </section>
 
@@ -167,6 +181,45 @@
         </div>
         <div class="notes-empty" id="noteEmpty"><div class="empty-art" aria-hidden="true">📝</div><p class="muted">왼쪽에서 메모를 고르거나 ‘새 메모’를 눌러 주세요.</p></div>
       </div>
+    </section>
+
+    <!-- 동영상 받기 -->
+    <section class="view page" id="view-video" hidden>
+      <div class="page-head"><div><h1>동영상 받기</h1><p class="muted">동영상이 있는 페이지 주소를 넣으면 파일로 저장합니다.</p></div>
+        <div class="head-actions"><button class="btn" data-outdir>결과 폴더 열기</button></div></div>
+      <form class="card video-form" id="videoForm">
+        <div class="row">
+          <input id="videoUrl" type="url" placeholder="https://…" autocomplete="off" aria-label="동영상 주소" data-testid="video-url">
+          <select id="videoQuality" aria-label="화질"><option value="best">가장 좋은 화질</option><option value="720">720p까지</option><option value="audio">소리만</option></select>
+          <button class="btn primary" type="submit" id="videoGo" data-testid="video-go">받기</button>
+        </div>
+        <p class="notice">내가 올렸거나 받아도 된다고 허락된 영상만 받아 주세요. 넷플릭스처럼 보호(DRM)된 영상은 받을 수 없습니다. 사이트 약관으로 내려받기를 금지한 곳이 많고, 그 책임은 받는 사람에게 있습니다.</p>
+        <div class="video-prog" id="videoProg" hidden>
+          <div class="progress-top"><strong id="videoTitle"></strong><span class="muted" id="videoPct"></span></div>
+          <div class="bar"><div id="videoBar"></div></div>
+          <button class="btn small" type="button" id="videoCancel">멈추기</button>
+        </div>
+        <p class="error" id="videoError" hidden></p>
+      </form>
+      <div class="card job-result" id="videoDone" hidden data-testid="video-done"></div>
+    </section>
+
+    <!-- 파일 정리 -->
+    <section class="view page" id="view-clean" hidden>
+      <div class="page-head"><div><h1>파일 정리</h1><p class="muted">‘내 폴더’에 넣은 폴더에서 자리를 많이 차지하는 파일과 내용이 똑같은 파일을 찾아 줍니다.</p></div></div>
+      <div class="job-tabs" id="cleanTabs"><button class="tab on" data-tab="large">큰 파일</button><button class="tab" data-tab="dupes" data-testid="clean-dupes">똑같은 파일</button></div>
+      <div class="clean-bar" id="cleanBar"><button class="btn primary" id="dupeStart" hidden>똑같은 파일 찾기</button><span class="muted" id="cleanState"></span><span class="ed-gap"></span><button class="btn danger" id="cleanRecycle" disabled>고른 파일 휴지통으로</button></div>
+      <div id="cleanList" data-testid="clean-list"></div>
+    </section>
+
+    <!-- 설정 -->
+    <section class="view page" id="view-settings" hidden>
+      <div class="page-head"><div><h1>설정</h1></div></div>
+      <div class="card set-row"><div><strong>결과를 저장하는 폴더</strong><p class="muted" id="setOut"></p></div><button class="btn" id="setOutBtn">바꾸기</button></div>
+      <div class="card set-row"><div><strong>Windows를 켤 때 함께 시작</strong><p class="muted">창은 띄우지 않고 알림 영역(트레이)에서 기다립니다. 캡처 단축키를 바로 쓸 수 있어요.</p></div><label class="switch"><input type="checkbox" id="setAuto"><span></span></label></div>
+      <div class="card set-row"><div><strong>창을 닫아도 계속 실행</strong><p class="muted">닫기(✕)를 누르면 알림 영역으로 숨습니다. 완전히 끄려면 트레이 아이콘을 오른쪽 단추로 눌러 ‘끝내기’.</p></div><label class="switch"><input type="checkbox" id="setTray"><span></span></label></div>
+      <p class="muted" id="setNote"></p>
+      <div class="card note"><strong>쓰고 있는 공개 소프트웨어</strong><p class="muted">PDFium, pypdf, Pillow, ONNX Runtime, multilingual-e5-small, py7zr, yt-dlp, FFmpeg(별도 실행 파일, GPL), pywebview, pystray, 프리젠테이션 글꼴(OFL).</p></div>
     </section>
 
     <!-- 내 폴더 -->

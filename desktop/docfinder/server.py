@@ -23,7 +23,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .indexer import AutoIndexer, Indexer
 from .search import Searcher
 from .store import Store
-from .tools import MAX_UPLOAD, Capture, Jobs, ToolError, default_out_dir
+from . import winapi
+from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_out_dir
 
 UI_DIR = Path(__file__).parent / "ui"
 
@@ -39,7 +40,30 @@ class App:
         self.pick_folder = pick_folder  # 창에서 폴더 고르기(없으면 화면에서 경로를 직접 입력)
         self.capture = Capture(self.out_dir, grabber=grabber, ui=ui)
         self.jobs = Jobs(store.path.parent / "work", self.out_dir)
+        self.video = Downloader(self.out_dir)
+        self.cleaner = Cleaner(store)
+        self.ui = ui
+        self.tray = False               # 트레이 아이콘이 떠 있는지
         self.hotkeys: list[str] = []    # 등록된 단축키(창 실행 + Windows 에서만)
+
+    def settings(self) -> dict:
+        return {"outDir": str(self.out_dir()), "autostart": winapi.get_autostart(), "canAutostart": winapi.autostart_command() is not None,
+                "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None}
+
+    def set_settings(self, b: dict) -> dict:
+        if "closeToTray" in b:
+            self.store.set("close_to_tray", "1" if b["closeToTray"] else "0")
+        if "autostart" in b and not winapi.set_autostart(bool(b["autostart"])):
+            return {"ok": False, "error": "자동 실행을 바꾸지 못했습니다(설치한 프로그램에서만 됩니다).", **self.settings()}
+        if "outDir" in b:
+            path = self.pick_folder() if b["outDir"] == "pick" and self.pick_folder else (None if b["outDir"] == "pick" else str(b["outDir"] or ""))
+            if path:
+                p = Path(path).expanduser()
+                if not p.is_dir():
+                    return {"ok": False, "error": "폴더를 찾을 수 없습니다.", **self.settings()}
+                self.store.set("out_dir", str(p.resolve()))
+                self.capture.version += 1
+        return {"ok": True, **self.settings()}
 
     def out_dir(self) -> Path:
         return Path(self.store.get("out_dir") or default_out_dir())
@@ -53,7 +77,8 @@ class App:
             "stats": self.store.stats(), "index": dict(self.indexer.status), "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
             "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
-            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys,
+            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None,
+            "video": dict(self.video.state), "dupes": {k: self.cleaner.state[k] for k in ("running", "done", "total")},
         }
 
     def add_folder(self, path: str | None) -> dict:
@@ -114,6 +139,49 @@ def make_handler(app: App):
 
         def log_message(self, *args):  # 검색어·경로를 로그에 남기지 않는다
             pass
+
+        def _file(self, p: Path, ctype: str):
+            """파일을 보낸다. 동영상을 넘겨 보려면 범위 요청(Range)이 필요하다."""
+            size = p.stat().st_size
+            a, b = 0, size - 1
+            rng = self.headers.get("Range") or ""
+            part = rng.startswith("bytes=") and "," not in rng
+            if part:
+                x, _, y = rng[6:].partition("-")
+                try:
+                    if x:
+                        a, b = int(x), min(int(y), size - 1) if y else size - 1
+                    else:
+                        a = max(0, size - int(y))
+                except ValueError:
+                    part = False
+                if a > b or a >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            self.send_response(206 if part else 200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if part:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            left = b - a + 1
+            try:
+                with open(p, "rb") as f:
+                    f.seek(a)
+                    while left > 0:
+                        buf = f.read(min(left, 256 * 1024))
+                        if not buf:
+                            break
+                        self.wfile.write(buf)
+                        left -= len(buf)
+            except (BrokenPipeError, ConnectionError):
+                self.close_connection = True
 
         def _send(self, code: int, body: bytes, ctype: str):
             self.send_response(code)
@@ -180,7 +248,13 @@ def make_handler(app: App):
                     p = app.capture.path_of(one("name"))
                     if not p:
                         return self._json({"error": "not found"}, 404)
-                    return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+                    return self._file(p, mimetypes.guess_type(p.name)[0] or "application/octet-stream")
+                if u.path == "/api/settings":
+                    return self._json(app.settings())
+                if u.path == "/api/clean/large":
+                    return self._json({"files": app.cleaner.large()})
+                if u.path == "/api/clean/dupes":
+                    return self._json(dict(app.cleaner.state))
                 if u.path == "/api/capture/pending":
                     data = app.capture.pending_png()
                     return self._send(200, data, "image/png") if data else self._json({"error": "not found"}, 404)
@@ -244,7 +318,24 @@ def make_handler(app: App):
                     return self._json({"ok": False, "error": str(e)}, 400)
             b = self._body()
             if u.path == "/api/capture/shot":
-                return self._json(app.capture.shot("region" if b.get("mode") == "region" else "full", _num(b.get("delay"))))
+                mode = b.get("mode") if b.get("mode") in ("region", "window", "scroll") else "full"
+                return self._json(app.capture.shot(mode, _num(b.get("delay"))))
+            if u.path == "/api/capture/ocr":
+                return self._json(app.capture.ocr(str(b.get("name") or "")))
+            if u.path == "/api/video/start":
+                return self._json(app.video.start(str(b.get("url") or ""), str(b.get("quality") or "best")))
+            if u.path == "/api/video/cancel":
+                return self._json(app.video.cancel())
+            if u.path == "/api/clean/dupes":
+                return self._json(app.cleaner.find_dupes())
+            if u.path == "/api/clean/recycle":
+                return self._json(app.cleaner.recycle(b.get("paths") if isinstance(b.get("paths"), list) else []))
+            if u.path == "/api/settings":
+                return self._json(app.set_settings(b))
+            if u.path == "/api/show":
+                if app.ui:
+                    app.ui.show()
+                return self._json({"ok": True})
             if u.path == "/api/capture/crop":
                 return self._json(app.capture.crop(_num(b.get("x")), _num(b.get("y")), _num(b.get("w")), _num(b.get("h")), bool(b.get("cancel"))))
             if u.path == "/api/capture/delete":
@@ -252,7 +343,7 @@ def make_handler(app: App):
             if u.path == "/api/capture/copy":
                 return self._json({"ok": app.capture.copy(str(b.get("name") or ""))})
             if u.path == "/api/record/start":
-                return self._json(app.capture.record_start(_num(b.get("seconds")) or 10))
+                return self._json(app.capture.record_start(_num(b.get("seconds")) or 10, kind="mp4" if b.get("kind") == "mp4" else "gif", sound=bool(b.get("sound"))))
             if u.path == "/api/record/stop":
                 return self._json(app.capture.record_stop())
             if u.path == "/api/job/new":
