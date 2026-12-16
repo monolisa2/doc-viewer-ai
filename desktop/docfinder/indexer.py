@@ -134,7 +134,7 @@ class Indexer:
             self.exclude = [x.strip().lower() for x in (self.store.get("exclude") or "").splitlines() if x.strip()][:200]
             st = self.status
             st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0, cloud=0, started=time.time(), error=None)
-            cloud = 0
+            cloud = want = 0
             images_on = winapi.WIN and self.store.get("ocr_images", "0") == "1"
             known = self.store.known()
             seen: set[str] = set()
@@ -157,12 +157,13 @@ class Indexer:
                 if getattr(s, "st_file_attributes", 0) & CLOUD_ONLY:
                     cloud += 1
                     continue
+                want += 1
                 old = known.get(key)
                 if old and old[1] == s.st_size and abs(old[2] - s.st_mtime) < 1e-3:
                     continue
                 todo.append((p, s.st_size, s.st_mtime))
             self.store.replace_names(names)
-            self.store.set("found", str(len(seen) - cloud))
+            self.store.set("found", str(want))
             gone = [v[0] for k, v in known.items() if k not in seen]
             self.store.delete_files(gone)
             # 최근에 고친 파일부터 읽는다(먼저 찾을 가능성이 높음).

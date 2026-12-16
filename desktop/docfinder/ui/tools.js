@@ -76,7 +76,7 @@
     if (!go) return;
     const r = await api("/api/record/start", { seconds: Number($("capSecs").value), kind: $("capKind").value, sound: $("capSound").checked });
     if (!r.ok) { $("capRecErr").textContent = r.error || "녹화하지 못했습니다."; $("capRecErr").hidden = false; return; }
-    cap.waitRec = true; window.Moa.refresh();
+    cap.waitRec = true; cap.recVer = window.Moa.state.status?.capture.version; window.Moa.refresh();
   });
   const syncRecOpts = () => { $("capSoundRow").hidden = $("capKind").value !== "mp4"; };
   $("capKind").addEventListener("change", syncRecOpts); syncRecOpts();
@@ -95,8 +95,7 @@
     $("capKind").querySelector("[value=mp4]").disabled = !win;
     if (rec.error && rec.error !== cap.recErr) { $("capRecErr").textContent = rec.error; $("capRecErr").hidden = false; toast(rec.error); }
     cap.recErr = rec.error;
-    if (cap.waitRec && cap.wasBusy && !rec.running && !rec.saving) { cap.waitRec = false; cap.openNewRec = true; window.Moa.show("capture"); }
-    cap.wasBusy = rec.running || rec.saving;
+    if (cap.waitRec && !rec.running && !rec.saving && s.capture.version !== cap.recVer) { cap.waitRec = false; cap.openNewRec = true; window.Moa.show("capture"); }
     const hkQuick = s.hotkeys.find((h) => h.includes("빠른 찾기"));
     $("capHotkeys").hidden = !hkQuick;
     $("capHotkeys").textContent = "단축키는 ‘설정’에서 바꿀 수 있어요.";
@@ -230,8 +229,8 @@
   function startText(e) {
     const r = $("edWrap").getBoundingClientRect(), t = $("edText");
     ed.textAt = pos(e);
-    const px = (Number($("edSize").value) * 3 + 12);
-    Object.assign(t.style, { left: `${e.clientX - r.left}px`, top: `${e.clientY - r.top - px * 0.7}px`, color: ed.color, fontSize: `${px}px` });
+    const px = (Number($("edSize").value) * 3 + 12), z = Number(document.body.style.zoom) || 1;
+    Object.assign(t.style, { left: `${(e.clientX - r.left) / z}px`, top: `${(e.clientY - r.top) / z - px * 0.7}px`, color: ed.color, fontSize: `${px}px` });
     t.value = ""; t.hidden = false; setTimeout(() => t.focus(), 0);
   }
   function commitText() {
@@ -545,6 +544,8 @@
     $("setAuto").checked = r.autostart; $("setAuto").disabled = !r.canAutostart;
     $("setTray").checked = r.closeToTray; $("setTray").disabled = !r.tray;
     $("setAfter").value = r.afterCapture;
+    document.querySelectorAll("#setScale button").forEach((b) => { const on = Number(b.dataset.v) === r.uiScale; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); b.setAttribute("role", "radio"); });
+    window.Moa.scale(r.uiScale);
     $("setOcr").checked = r.ocrScans && r.canOcr; $("setOcr").disabled = !r.canOcr;
     $("setOcrImg").checked = r.ocrImages && r.canOcr; $("setOcrImg").disabled = !r.canOcr;
     $("keyList").innerHTML = Object.entries(r.hotkeyNames).map(([k, name]) => `<label>${esc(name)}<span>Ctrl+Alt+</span><input data-key="${k}" maxlength="1" value="${esc(r.hotkeys[k])}" ${r.canHotkeys ? "" : "disabled"} aria-label="${esc(name)} 글쇠"></label>`).join("");
@@ -555,6 +556,7 @@
   $("setAuto").addEventListener("change", () => setOpt({ autostart: $("setAuto").checked }));
   $("setTray").addEventListener("change", () => setOpt({ closeToTray: $("setTray").checked }));
   $("noticesBox").addEventListener("toggle", async () => { if ($("noticesBox").open && !$("noticesText").textContent) $("noticesText").textContent = (await api("/api/notices")).text; });
+  $("setScale").addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) setOpt({ uiScale: Number(b.dataset.v) }); });
   $("setAfter").addEventListener("change", () => setOpt({ afterCapture: $("setAfter").value }));
   $("setOcr").addEventListener("change", () => setOpt({ ocrScans: $("setOcr").checked }));
   $("setOcrImg").addEventListener("change", () => setOpt({ ocrImages: $("setOcrImg").checked }));
