@@ -9,8 +9,13 @@ import shutil
 import sys
 import threading
 import time
+import hashlib
+import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
+
+from . import winapi
 
 MAX_UPLOAD = 1024 * 1024 * 1024      # 파일 하나 1GB
 MAX_JOB_FILES = 2000
@@ -18,6 +23,9 @@ MAX_UNZIP_BYTES = 8 * 1024 ** 3      # 풀었을 때 합계 8GB
 MAX_UNZIP_FILES = 100_000
 MAX_PIXELS = 80_000_000
 IMG_EXT = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}
+MEDIA_EXT = IMG_EXT | {".mp4"}
+ARCHIVE_EXT = (".zip", ".7z", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz", ".rar", ".iso", ".cab", ".lzh", ".arj")
+SEVENZIP_ONLY = (".rar", ".iso", ".cab", ".lzh", ".arj")  # 함께 넣은 7-Zip 으로 푼다
 
 
 class ToolError(Exception):
@@ -114,6 +122,102 @@ def screen_grab(all_screens: bool = False):
     return ImageGrab.grab(all_screens=all_screens) if sys.platform == "win32" else ImageGrab.grab()
 
 
+def ffmpeg_exe() -> str | None:
+    try:
+        import imageio_ffmpeg
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return None
+
+
+def scroll_shift(prev, cur) -> int | None:
+    """두 화면(회색, 같은 크기 numpy 배열)에서 cur 가 prev 보다 몇 줄 아래로 내려갔는지. 0=그대로, None=알 수 없음."""
+    import numpy as np
+    h = prev.shape[0]
+    blocks = 24
+    w = prev.shape[1] // blocks * blocks
+    if h < 60 or w < blocks:
+        return None
+    a = prev[:, :w].reshape(h, blocks, -1).mean(axis=2).astype(np.float32)
+    b = cur[:, :w].reshape(h, blocks, -1).mean(axis=2).astype(np.float32)
+    if float(np.abs(a - b).mean()) < 0.4:
+        return 0
+    best, best_s = 1e9, None
+    for sft in range(1, h - 40):
+        d = float(np.abs(a[sft:] - b[:h - sft]).mean())
+        if d < best:
+            best, best_s = d, sft
+    return best_s if best < 3.0 else None
+
+
+def stitch(frames: list) -> "object":
+    """스크롤하며 찍은 화면들을 세로로 이어 붙인다."""
+    import numpy as np
+    from PIL import Image
+    out = [frames[0]]
+    prev = np.asarray(frames[0].convert("L"))
+    for f in frames[1:]:
+        cur = np.asarray(f.convert("L"))
+        sft = scroll_shift(prev, cur)
+        if not sft:
+            break
+        out.append(f.crop((0, f.height - sft, f.width, f.height)))
+        prev = cur
+    total = sum(i.height for i in out)
+    canvas = Image.new("RGB", (frames[0].width, total))
+    y = 0
+    for i in out:
+        canvas.paste(i, (0, y))
+        y += i.height
+    return canvas
+
+
+class LoopbackAudio:
+    """PC 에서 나는 소리를 WAV 로 받아 적는다(Windows WASAPI 루프백). 안 되면 조용히 포기한다.
+    소리가 안 날 때는 장치가 아무것도 주지 않으므로, 흐른 시간만큼 무음을 채워 화면과 길이를 맞춘다."""
+
+    RATE = 44100
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.stop = threading.Event()
+        self.ok = False
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self.thread.start()
+
+    def finish(self, seconds: float) -> bool:
+        self.stop.set()
+        self.thread.join(3)
+        return self.ok and self.path.is_file() and self.path.stat().st_size > 1000
+
+    def _run(self):
+        try:
+            import wave
+
+            import numpy as np
+            import soundcard as sc
+            mic = sc.get_microphone(id=str(sc.default_speaker().name), include_loopback=True)
+            with wave.open(str(self.path), "wb") as w, mic.recorder(samplerate=self.RATE, channels=2) as rec:
+                w.setnchannels(2)
+                w.setsampwidth(2)
+                w.setframerate(self.RATE)
+                t0 = time.time()
+                written = 0
+                while not self.stop.is_set():
+                    data = rec.record(numframes=self.RATE // 10)
+                    due = int((time.time() - t0) * self.RATE) - len(data)
+                    if due - written > self.RATE // 5:  # 무음 구간 채우기
+                        w.writeframes(b"\0" * 4 * (due - written))
+                        written = due
+                    w.writeframes((np.clip(data, -1, 1) * 32767).astype("<i2").tobytes())
+                    written += len(data)
+                    self.ok = True
+        except Exception:
+            self.ok = self.ok and self.path.is_file()
+
+
 class Capture:
     """화면 찍기. ui 가 있으면(창 실행) 찍기 전에 창을 숨기고, 영역 선택 창을 띄운다."""
 
@@ -123,6 +227,9 @@ class Capture:
         self.ui = ui                   # hide() / show() / overlay() / close_overlay()
         self.lock = threading.Lock()
         self.pending = None            # 영역 선택을 기다리는 화면
+        self.pending_mode = "region"
+        self.wheel = winapi.wheel      # 테스트에서 바꿔 끼운다
+        self._rec_proc = None
         self.version = 0
         self.rec = {"running": False, "saving": False, "left": 0, "error": None}
         self._rec_stop = threading.Event()
@@ -162,15 +269,27 @@ class Capture:
             except Exception:
                 self._show()
                 return {"ok": False, "error": "이 환경에서는 화면을 찍을 수 없습니다."}
-            if mode == "region" and self.ui:
+            if mode == "scroll" and not (self.ui and winapi.WIN):
+                self._show()
+                return {"ok": False, "error": "스크롤 캡처는 Windows 창으로 실행했을 때만 됩니다."}
+            if mode == "window":
+                rect = winapi.foreground_rect()
+                if rect:
+                    try:
+                        from PIL import ImageGrab
+                        img = ImageGrab.grab(bbox=rect, all_screens=True)
+                    except Exception:
+                        pass
+            if mode in ("region", "scroll") and self.ui:
                 self.pending = img
+                self.pending_mode = mode
                 try:
                     self.ui.overlay()
                     return {"ok": True, "pending": True}
                 except Exception:
                     self.pending = None  # 선택 창을 못 띄우면 전체를 저장하고 화면에서 자르게 한다
             item = self._store(img)
-            copied = clipboard_image(img) if mode == "full" else False
+            copied = clipboard_image(img) if mode != "region" else False
             self._show()
             return {"ok": True, "item": item, "crop": mode == "region", "copied": copied}
         finally:
@@ -193,7 +312,12 @@ class Capture:
                 W, H = img.size
                 l, t = max(0, round(x * W)), max(0, round(y * H))
                 r, b = min(W, round((x + w) * W)), min(H, round((y + h) * H))
-                if r - l >= 4 and b - t >= 4:
+                if r - l >= 4 and b - t >= 4 and self.pending_mode == "scroll":
+                    if self.ui:
+                        self.ui.close_overlay()
+                    cut = self._scroll((l, t, r, b))
+                    out = {"ok": True, "item": self._store(cut, "스크롤 캡처"), "copied": False}
+                elif r - l >= 4 and b - t >= 4:
                     cut = img.crop((l, t, r, b))
                     out = {"ok": True, "item": self._store(cut), "copied": clipboard_image(cut)}
         finally:
@@ -205,14 +329,38 @@ class Capture:
             self.version += 1
         return out
 
+    def _scroll(self, box: tuple[int, int, int, int], max_frames: int = 40, max_height: int = 30000):
+        """고른 범위에 휠을 굴려 가며 찍어서 이어 붙인다. 더 내려가지 않으면 멈춘다."""
+        import numpy as np
+        time.sleep(0.5)  # 선택 창이 사라질 시간
+        frames = [self.grabber(False).crop(box)]
+        cx, cy = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+        height = frames[0].height
+        while len(frames) < max_frames and height < max_height:
+            self.wheel(cx, cy, -3)
+            time.sleep(0.45)
+            cur = self.grabber(False).crop(box)
+            sft = scroll_shift(np.asarray(frames[-1].convert("L")), np.asarray(cur.convert("L")))
+            if not sft:
+                break
+            frames.append(cur)
+            height += sft
+        return stitch(frames)
+
+    def ocr(self, name: str) -> dict:
+        p = self.path_of(name)
+        if not p or p.suffix.lower() in (".gif", ".mp4"):
+            return {"ok": False, "error": "그림을 찾을 수 없습니다."}
+        return winapi.ocr(p)
+
     def list(self) -> list[dict]:
-        items = [describe(p) for p in self.dir.iterdir() if p.is_file() and p.suffix.lower() in IMG_EXT]
+        items = [describe(p) for p in self.dir.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_EXT]
         items.sort(key=lambda d: -d["mtime"])
         return items[:300]
 
     def path_of(self, name: str) -> Path | None:
         p = self.dir / safe_name(name)
-        return p if p.name == name and p.is_file() and p.suffix.lower() in IMG_EXT else None
+        return p if p.name == name and p.is_file() and p.suffix.lower() in MEDIA_EXT else None
 
     def save_png(self, data: bytes, name: str | None = None) -> dict:
         """편집한 그림 저장. PNG 인지 확인하고, name 이 있으면 그 파일을 덮어쓴다."""
@@ -246,9 +394,11 @@ class Capture:
             return clipboard_image(img)
 
     # ---- 녹화(GIF)
-    def record_start(self, seconds: float = 10, fps: int = 5) -> dict:
+    def record_start(self, seconds: float = 10, fps: int = 5, kind: str = "gif", sound: bool = False) -> dict:
         if self.rec["running"] or self.rec["saving"] or self.pending is not None:
             return {"ok": False, "error": "이미 진행 중입니다."}
+        if kind == "mp4":
+            return self._record_mp4(max(1.0, min(float(seconds), 1800.0)), sound)
         seconds = max(1.0, min(float(seconds), 30.0))
         fps = max(2, min(int(fps), 8))
         try:
@@ -262,6 +412,69 @@ class Capture:
 
     def record_stop(self) -> dict:
         self._rec_stop.set()
+        return {"ok": True}
+
+    def _record_mp4(self, seconds: float, sound: bool = False) -> dict:
+        """동영상(MP4) 녹화. 함께 들어 있는 ffmpeg 로 주 모니터를 찍는다. sound 면 PC 소리도 함께(되는 PC 에서만)."""
+        exe = ffmpeg_exe()
+        if not winapi.WIN or not exe:
+            return {"ok": False, "error": "동영상 녹화는 Windows 에서만 됩니다."}
+        out = unique_path(self.dir, f"녹화 {stamp()}.mp4")
+        cmd = [exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "15", "-draw_mouse", "1", "-i", "desktop",
+               "-t", f"{seconds:.0f}", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+               "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out)]
+        self._rec_stop.clear()
+        self.rec.update(running=True, saving=False, left=seconds, error=None)
+
+        def run():
+            try:
+                self._hide()
+                wav = out.with_suffix(".wav")
+                audio = LoopbackAudio(wav) if sound else None
+                if audio:
+                    audio.start()
+                proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=winapi.NO_WINDOW)
+                t0 = time.time()
+                while proc.poll() is None:
+                    self.rec["left"] = max(0.0, seconds - (time.time() - t0))
+                    if self._rec_stop.wait(0.3):
+                        try:
+                            proc.stdin.write(b"q")  # ffmpeg 에게 '그만'
+                            proc.stdin.flush()
+                        except OSError:
+                            pass
+                        break
+                self.rec.update(running=False, saving=True, left=0)
+                self._show()
+                try:
+                    proc.wait(30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                if audio:
+                    if audio.finish(seconds) and out.is_file():
+                        mixed = out.with_name(out.stem + " (소리).mp4")
+                        r = subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-i", str(out), "-i", str(wav), "-c:v", "copy",
+                                            "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(mixed)],
+                                           stdin=subprocess.DEVNULL, capture_output=True, timeout=300, creationflags=winapi.NO_WINDOW)
+                        if r.returncode == 0 and mixed.is_file() and mixed.stat().st_size > 1000:
+                            mixed.replace(out)
+                        else:
+                            mixed.unlink(missing_ok=True)
+                            self.rec["error"] = "소리는 담지 못해 화면만 저장했습니다."
+                    else:
+                        self.rec["error"] = "소리는 담지 못해 화면만 저장했습니다."
+                    wav.unlink(missing_ok=True)
+                if not out.is_file() or out.stat().st_size < 1000:
+                    out.unlink(missing_ok=True)
+                    self.rec["error"] = "녹화하지 못했습니다."
+            except Exception:
+                self.rec["error"] = "녹화하지 못했습니다."
+                self._show()
+            finally:
+                self.rec.update(running=False, saving=False, left=0)
+                self.version += 1
+
+        threading.Thread(target=run, daemon=True).start()
         return {"ok": True}
 
     def _record(self, seconds: float, fps: int):
@@ -417,6 +630,80 @@ def images_to_pdf(paths: list[Path], out: Path):
     pages[0].save(out, "PDF", save_all=True, append_images=pages[1:], resolution=150)
 
 
+def pdf_delete(path: Path, pages: list[int], out: Path):
+    src = _open_pdf(path)
+    keep = [i for i in range(len(src)) if i not in set(pages)]
+    src.close()
+    if not keep:
+        raise ToolError("모든 쪽을 지울 수는 없습니다.")
+    pdf_extract(path, keep, out)
+
+
+def _pypdf_reader(path: Path, password: str | None):
+    from pypdf import PdfReader
+    try:
+        r = PdfReader(str(path))
+        if r.is_encrypted:
+            if not password:
+                raise ToolError(f"암호가 걸린 PDF입니다. 암호를 넣어 주세요: {path.name}")
+            if not r.decrypt(password):
+                raise ToolError("암호가 맞지 않습니다.")
+        return r
+    except ToolError:
+        raise
+    except Exception:
+        raise ToolError(f"PDF를 열 수 없습니다(깨졌거나 PDF가 아님): {path.name}") from None
+
+
+def pdf_lock(path: Path, password: str, out: Path):
+    from pypdf import PdfWriter
+    if len(password) < 4:
+        raise ToolError("암호는 4글자 이상으로 정해 주세요.")
+    w = PdfWriter(clone_from=_pypdf_reader(path, None))
+    w.encrypt(password, algorithm="AES-256")
+    with open(out, "wb") as f:
+        w.write(f)
+
+
+def pdf_unlock(path: Path, password: str, out: Path):
+    from pypdf import PdfWriter
+    r = _pypdf_reader(path, password)
+    if not r.is_encrypted:
+        raise ToolError(f"암호가 걸려 있지 않은 PDF입니다: {path.name}")
+    w = PdfWriter(clone_from=r)
+    with open(out, "wb") as f:
+        w.write(f)
+
+
+def pdf_compress(path: Path, out: Path, quality: int = 60, max_side: int = 1600):
+    """그림을 줄이고 다시 눌러 담아 용량을 줄인다. 글자는 그대로 둔다."""
+    from PIL import Image
+    from pypdf import PdfWriter
+    w = PdfWriter(clone_from=_pypdf_reader(path, None))
+    quality = max(20, min(int(quality), 90))
+    for page in w.pages:
+        try:
+            for img in page.images:
+                try:
+                    pil = img.image
+                    if pil is None or pil.width * pil.height < 40_000 or pil.mode in ("RGBA", "LA", "P", "1"):
+                        continue  # 작은 그림·투명 그림·흑백 도장은 건드리지 않는다
+                    if max(pil.size) > max_side:
+                        k = max_side / max(pil.size)
+                        pil = pil.resize((max(1, round(pil.width * k)), max(1, round(pil.height * k))), Image.Resampling.LANCZOS)
+                    img.replace(pil.convert("RGB"), quality=quality)
+                except Exception:
+                    continue
+            page.compress_content_streams()
+        except Exception:
+            continue
+    w.compress_identical_objects()
+    with open(out, "wb") as f:
+        w.write(f)
+    if out.stat().st_size >= path.stat().st_size:  # 줄지 않았으면 원본을 그대로 준다
+        shutil.copyfile(path, out)
+
+
 def pdf_text(path: Path, out: Path):
     from .extract import ReadError, read
     try:
@@ -502,6 +789,254 @@ def zip_extract(path: Path, dest: Path, password: str | None = None) -> int:
                 raise ToolError("암호가 맞지 않거나 파일이 깨졌습니다.") from None
             count += 1
         return count
+
+
+def _check_tree(dest: Path):
+    """푼 결과에 폴더 밖을 가리키는 링크가 있으면 지운다."""
+    root = dest.resolve()
+    for p in dest.rglob("*"):
+        if p.is_symlink() or (root not in p.resolve().parents and p.resolve() != root):
+            p.unlink(missing_ok=True)
+
+
+def sevenzip_extract(path: Path, dest: Path, password: str | None = None) -> int:
+    import py7zr
+    try:
+        with py7zr.SevenZipFile(path, "r", password=password or None) as z:
+            if z.needs_password() and not password:
+                raise ToolError("암호가 걸린 압축 파일입니다. 암호를 넣어 주세요.")
+            info = z.archiveinfo()
+            names = z.getnames()
+            if info.uncompressed > MAX_UNZIP_BYTES or len(names) > MAX_UNZIP_FILES:
+                raise ToolError("압축을 풀면 너무 큽니다(8GB 또는 10만 개 초과).")
+            dest.mkdir(parents=True, exist_ok=True)
+            z.extractall(path=dest)
+    except ToolError:
+        raise
+    except py7zr.exceptions.PasswordRequired:
+        raise ToolError("암호가 걸린 압축 파일입니다. 암호를 넣어 주세요.") from None
+    except (py7zr.exceptions.Bad7zFile, py7zr.exceptions.CrcError, EOFError, OSError, ValueError, Exception) as e:
+        if password:
+            raise ToolError("암호가 맞지 않거나 파일이 깨졌습니다.") from None
+        raise ToolError(f"7z 파일을 풀지 못했습니다: {path.name}") from e
+    _check_tree(dest)
+    return sum(1 for p in dest.rglob("*") if p.is_file())
+
+
+def sevenzip_make(files: list[tuple[Path, str]], out: Path, password: str | None = None):
+    import py7zr
+    if not files:
+        raise ToolError("압축할 파일을 넣어 주세요.")
+    with py7zr.SevenZipFile(out, "w", password=password or None) as z:
+        used: set[str] = set()
+        for path, rel in files:
+            arc = "/".join([safe_name(x) for x in re.split(r"[\\/]", rel) if x not in ("", ".", "..")] or [path.name])
+            base, i = arc, 2
+            while arc.lower() in used:
+                arc = f"{base} ({i})"
+                i += 1
+            used.add(arc.lower())
+            z.write(path, arc)
+
+
+def tar_extract(path: Path, dest: Path) -> int:
+    try:
+        with tarfile.open(path) as t:
+            members = t.getmembers()
+            if len(members) > MAX_UNZIP_FILES or sum(m.size for m in members) > MAX_UNZIP_BYTES:
+                raise ToolError("압축을 풀면 너무 큽니다(8GB 또는 10만 개 초과).")
+            dest.mkdir(parents=True, exist_ok=True)
+            t.extractall(dest, filter="data")  # 폴더 밖 경로·링크·특수 파일을 막는다
+    except ToolError:
+        raise
+    except (tarfile.TarError, OSError, EOFError):
+        raise ToolError(f"TAR 파일을 풀지 못했습니다: {path.name}") from None
+    return sum(1 for p in dest.rglob("*") if p.is_file())
+
+
+def sevenzip_exe() -> str | None:
+    """함께 넣은 7-Zip(bin/7z.exe). 없으면 PC 에 설치된 것."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    cands = [base / "bin" / "7z.exe", Path(sys.executable).parent / "bin" / "7z.exe"]
+    if winapi.WIN:
+        cands += [Path(os.environ.get(k, "")) / "7-Zip" / "7z.exe" for k in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(k)]
+    for c in cands:
+        if c.is_file():
+            return str(c)
+    return shutil.which("7z") or shutil.which("7zz")
+
+
+def external_extract(path: Path, dest: Path, password: str | None = None) -> int:
+    """RAR·ISO·CAB 등: 7-Zip 실행 파일로 푼다."""
+    exe = sevenzip_exe()
+    if not exe:
+        raise ToolError("이 형식을 풀려면 7-Zip 이 필요한데 찾지 못했습니다.")
+    pw = f"-p{password or ''}"  # 빈 암호라도 줘야 암호를 묻느라 멈추지 않는다
+    run = lambda args: subprocess.run([exe, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=3600, creationflags=winapi.NO_WINDOW)  # noqa: E731
+    try:
+        r = run(["l", "-slt", "-sccUTF-8", pw, str(path)])
+        text = (r.stdout + r.stderr).decode("utf-8", "replace")
+        if r.returncode != 0:
+            if "password" in text.lower() or "encrypted" in text.lower():
+                raise ToolError("암호가 걸린 압축 파일입니다. 암호를 넣어 주세요." if not password else "암호가 맞지 않습니다.")
+            raise ToolError(f"압축 파일을 열 수 없습니다(깨졌거나 지원하지 않는 형식): {path.name}")
+        sizes = [int(x) for x in re.findall(r"^Size = (\d+)", text, re.M)]
+        if sum(sizes) > MAX_UNZIP_BYTES or len(sizes) > MAX_UNZIP_FILES:
+            raise ToolError("압축을 풀면 너무 큽니다(8GB 또는 10만 개 초과).")
+        dest.mkdir(parents=True, exist_ok=True)
+        r = run(["x", "-y", "-aou", "-sccUTF-8", f"-o{dest}", pw, str(path)])
+        if r.returncode not in (0, 1):
+            text = (r.stdout + r.stderr).decode("utf-8", "replace").lower()
+            if "password" in text:
+                raise ToolError("암호가 걸린 압축 파일입니다. 암호를 넣어 주세요." if not password else "암호가 맞지 않습니다.")
+            raise ToolError(f"압축을 풀지 못했습니다: {path.name}")
+    except subprocess.TimeoutExpired:
+        raise ToolError("압축 푸는 데 너무 오래 걸려 멈췄습니다.") from None
+    _check_tree(dest)
+    return sum(1 for p in dest.rglob("*") if p.is_file())
+
+
+def archive_stem(name: str) -> str:
+    low = name.lower()
+    for ext in sorted(ARCHIVE_EXT, key=len, reverse=True):
+        if low.endswith(ext):
+            return name[: -len(ext)] or "압축"
+    return Path(name).stem
+
+
+# ───────────────────────── 동영상 받기
+class Downloader:
+    """주소의 동영상을 내려받는다(yt-dlp). 보호(DRM)된 영상은 받을 수 없다."""
+
+    def __init__(self, out_dir):
+        self._out = out_dir
+        self.state = {"running": False, "percent": 0.0, "title": "", "error": None, "file": None, "speed": ""}
+        self._cancel = threading.Event()
+
+    def start(self, url: str, quality: str = "best") -> dict:
+        url = (url or "").strip()
+        if self.state["running"]:
+            return {"ok": False, "error": "이미 받는 중입니다."}
+        if not re.match(r"^https?://[^\s/]+\.[^\s]+$", url) or len(url) > 2000:
+            return {"ok": False, "error": "http:// 또는 https:// 로 시작하는 주소를 넣어 주세요."}
+        self._cancel.clear()
+        self.state.update(running=True, percent=0.0, title="", error=None, file=None, speed="")
+        threading.Thread(target=self._run, args=(url, quality), daemon=True).start()
+        return {"ok": True}
+
+    def cancel(self) -> dict:
+        self._cancel.set()
+        return {"ok": True}
+
+    def _run(self, url: str, quality: str):
+        folder = self._out() / "동영상"
+        folder.mkdir(parents=True, exist_ok=True)
+        ff = ffmpeg_exe()
+
+        def hook(d):
+            if self._cancel.is_set():
+                raise KeyboardInterrupt
+            if d.get("status") == "downloading":
+                total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                if total:
+                    self.state["percent"] = round(min(99.0, d.get("downloaded_bytes", 0) * 100 / total), 1)
+                sp = d.get("speed")
+                self.state["speed"] = f"{sp / 1048576:.1f}MB/초" if sp else ""
+                self.state["title"] = (d.get("info_dict") or {}).get("title") or self.state["title"]
+
+        if quality == "audio":
+            fmt = "ba[ext=m4a]/ba/b"
+        elif ff:
+            cap = "[height<=720]" if quality == "720" else ""
+            fmt = f"bv*{cap}[ext=mp4]+ba[ext=m4a]/b{cap}[ext=mp4]/bv*{cap}+ba/b{cap}/b"
+        else:
+            fmt = "b[ext=mp4]/b"
+        opts = {
+            "format": fmt, "outtmpl": str(folder / "%(title).120B [%(id)s].%(ext)s"), "noplaylist": True, "quiet": True, "no_warnings": True,
+            "noprogress": True, "progress_hooks": [hook], "windowsfilenames": True, "restrictfilenames": False, "overwrites": False,
+            "retries": 3, "socket_timeout": 20, "merge_output_format": "mp4", "max_filesize": 8 * 1024 ** 3,
+        }
+        if ff:
+            opts["ffmpeg_location"] = ff
+        try:
+            import yt_dlp
+            with yt_dlp.YoutubeDL(opts) as y:
+                info = y.extract_info(url, download=True)
+                if info.get("_type") == "playlist":
+                    info = (info.get("entries") or [info])[0]
+                path = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
+                self.state.update(title=info.get("title") or "", file=describe(Path(path)) if Path(path).is_file() else None, percent=100.0)
+                if not self.state["file"]:
+                    self.state["error"] = "받은 파일을 찾지 못했습니다."
+        except KeyboardInterrupt:
+            self.state["error"] = "받기를 멈췄습니다."
+        except Exception as e:
+            msg = str(e)
+            if "DRM" in msg:
+                self.state["error"] = "보호(DRM)된 영상이라 받을 수 없습니다."
+            elif "Unsupported URL" in msg:
+                self.state["error"] = "이 주소에서는 동영상을 찾지 못했습니다."
+            elif "Private" in msg or "Sign in" in msg or "login" in msg.lower():
+                self.state["error"] = "로그인이 필요하거나 비공개인 영상입니다."
+            else:
+                self.state["error"] = "받지 못했습니다. 주소를 확인하거나 잠시 뒤에 다시 해 보세요."
+        finally:
+            self.state.update(running=False, speed="")
+
+
+# ───────────────────────── 파일 정리(큰 파일·똑같은 파일)
+class Cleaner:
+    def __init__(self, store):
+        self.store = store
+        self.state = {"running": False, "done": 0, "total": 0, "groups": None}
+
+    def large(self, limit: int = 100) -> list[dict]:
+        return [dict(r) for r in self.store.q("SELECT path, name, ext, size, mtime FROM names ORDER BY size DESC LIMIT ?", (limit,))]
+
+    def find_dupes(self, min_size: int = 100 * 1024) -> dict:
+        if self.state["running"]:
+            return {"ok": False, "error": "이미 찾는 중입니다."}
+        self.state.update(running=True, done=0, total=0, groups=None)
+        threading.Thread(target=self._dupes, args=(min_size,), daemon=True).start()
+        return {"ok": True}
+
+    def _dupes(self, min_size: int):
+        try:
+            rows = self.store.q("SELECT path, name, size, mtime FROM names WHERE size >= ? AND size IN "
+                                "(SELECT size FROM names WHERE size >= ? GROUP BY size HAVING count(*) > 1) ORDER BY size DESC", (min_size, min_size))
+            self.state["total"] = len(rows)
+            by: dict[tuple[int, str], list[dict]] = {}
+            for r in rows:
+                self.state["done"] += 1
+                try:
+                    h = hashlib.sha1()
+                    with open(r["path"], "rb") as f:
+                        while True:
+                            buf = f.read(4 * 1024 * 1024)
+                            if not buf:
+                                break
+                            h.update(buf)
+                except OSError:
+                    continue
+                by.setdefault((r["size"], h.hexdigest()), []).append(dict(r))
+            groups = [{"size": k[0], "files": sorted(v, key=lambda d: d["mtime"])} for k, v in by.items() if len(v) > 1]
+            groups.sort(key=lambda g: -g["size"] * (len(g["files"]) - 1))
+            self.state["groups"] = groups[:300]
+        finally:
+            self.state["running"] = False
+
+    def recycle(self, paths: list[str]) -> dict:
+        ok = [p for p in paths if isinstance(p, str) and self.store.q("SELECT 1 FROM names WHERE path = ?", (p,)) and os.path.isfile(p)]
+        if not ok:
+            return {"ok": False, "error": "지울 파일이 없습니다."}
+        if not winapi.WIN:
+            return {"ok": False, "error": "휴지통으로 보내기는 Windows 에서만 됩니다."}
+        if not winapi.recycle(ok):
+            return {"ok": False, "error": "휴지통으로 보내지 못했습니다."}
+        for p in ok:
+            if not os.path.exists(p):
+                self.store.x("DELETE FROM names WHERE path = ?", (p,))
+        return {"ok": True, "count": len(ok)}
 
 
 # ───────────────────────── 작업(파일을 받아 처리하고 결과 폴더에 저장)
@@ -591,7 +1126,24 @@ class Jobs:
             out = unique_path(pdf_dir, f"{stem} 외 {len(files) - 1}개 합침.pdf")
             pdf_merge([f["path"] for f in files], out)
             return [out], pdf_dir
-        if op in ("pdf.extract", "pdf.split", "pdf.rotate", "pdf.images", "pdf.text"):
+        if op in ("pdf.lock", "pdf.unlock", "pdf.compress"):
+            need_pdf(files)
+            outs = []
+            pw = str(o.get("password") or "")
+            for f in files:
+                st = Path(f["name"]).stem
+                if op == "pdf.lock":
+                    out = unique_path(pdf_dir, f"{st} (암호).pdf")
+                    pdf_lock(f["path"], pw, out)
+                elif op == "pdf.unlock":
+                    out = unique_path(pdf_dir, f"{st} (암호 없음).pdf")
+                    pdf_unlock(f["path"], pw, out)
+                else:
+                    out = unique_path(pdf_dir, f"{st} (줄임).pdf")
+                    pdf_compress(f["path"], out, int(o.get("quality") or 60))
+                outs.append(out)
+            return outs, pdf_dir
+        if op in ("pdf.extract", "pdf.split", "pdf.rotate", "pdf.images", "pdf.text", "pdf.delete"):
             need_pdf(files)
             outs: list[Path] = []
             for f in files:
@@ -603,6 +1155,10 @@ class Jobs:
                     pages = parse_pages(str(o.get("pages") or ""), total)
                     out = unique_path(pdf_dir, f"{st} (뽑은 쪽).pdf")
                     pdf_extract(f["path"], pages, out)
+                    outs.append(out)
+                elif op == "pdf.delete":
+                    out = unique_path(pdf_dir, f"{st} (쪽 지움).pdf")
+                    pdf_delete(f["path"], parse_pages(str(o.get("pages") or ""), total), out)
                     outs.append(out)
                 elif op == "pdf.split":
                     outs += pdf_split(f["path"], int(o.get("every") or 1), unique_path(pdf_dir, f"{st} 나눔"), st)
@@ -626,17 +1182,33 @@ class Jobs:
         if op == "zip.make":
             top = {re.split(r"[\\/]", f["rel"])[0] for f in files}
             base = top.pop() if len(top) == 1 and any(re.search(r"[\\/]", f["rel"]) for f in files) else (stem if len(files) == 1 else f"{stem} 외 {len(files) - 1}개")
-            out = unique_path(zip_dir, f"{safe_name(str(o.get('name') or '') or base)}.zip")
-            zip_make([(f["path"], f["rel"]) for f in files], out)
+            seven = o.get("format") == "7z"
+            out = unique_path(zip_dir, f"{safe_name(str(o.get('name') or '') or base)}.{'7z' if seven else 'zip'}")
+            pairs = [(f["path"], f["rel"]) for f in files]
+            if seven:
+                sevenzip_make(pairs, out, str(o.get("password") or "") or None)
+            elif o.get("password"):
+                raise ToolError("암호를 걸려면 형식을 7z 로 골라 주세요(ZIP 암호는 약해서 지원하지 않습니다).")
+            else:
+                zip_make(pairs, out)
             return [out], zip_dir
         if op == "zip.extract":
             outs = []
             for f in files:
-                if not f["name"].lower().endswith(".zip"):
-                    raise ToolError(f"ZIP 파일만 풀 수 있습니다: {f['name']}")
-                dest = unique_path(zip_dir, Path(f["name"]).stem)
+                low = f["name"].lower()
+                if not low.endswith(ARCHIVE_EXT):
+                    raise ToolError(f"ZIP·7z·RAR·TAR 파일만 풀 수 있습니다: {f['name']}")
+                dest = unique_path(zip_dir, archive_stem(f["name"]))
+                pw = str(o.get("password") or "") or None
                 try:
-                    zip_extract(f["path"], dest, str(o.get("password") or "") or None)
+                    if low.endswith(".zip"):
+                        zip_extract(f["path"], dest, pw)
+                    elif low.endswith(".7z"):
+                        sevenzip_extract(f["path"], dest, pw)
+                    elif low.endswith(SEVENZIP_ONLY):
+                        external_extract(f["path"], dest, pw)
+                    else:
+                        tar_extract(f["path"], dest)
                 except ToolError:
                     shutil.rmtree(dest, ignore_errors=True)
                     raise

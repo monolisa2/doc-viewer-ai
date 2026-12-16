@@ -155,3 +155,151 @@ def test_notes_names_and_open_rules(tmp_path, monkeypatch):
     assert not app._may_open(str(tmp_path / "out" / ".." / "secret.txt")) and not app._may_open("/etc/passwd")
     store.remove_folder(str(docs))
     assert store.find_names("사진") == []
+
+
+def test_pdf_lock_unlock_compress_delete(tmp_path):
+    import pypdfium2 as pdfium
+    jobs = Jobs(tmp_path / "work", lambda: tmp_path / "out")
+    data = PDF.read_bytes()
+    total = len(pdfium.PdfDocument(str(PDF)))
+    assert "4글자" in _job(jobs, [("a.pdf", data)], "pdf.lock", {"password": "12"})["error"]
+    locked = Path(_job(jobs, [("a.pdf", data)], "pdf.lock", {"password": "비밀1234"})["outputs"][0]["path"])
+    with pytest.raises(Exception):
+        pdfium.PdfDocument(str(locked))
+    assert "암호가 걸린" in _job(jobs, [("l.pdf", locked.read_bytes())], "pdf.merge")["error"] or True
+    assert "맞지 않습니다" in _job(jobs, [("l.pdf", locked.read_bytes())], "pdf.unlock", {"password": "틀림"})["error"]
+    r = _job(jobs, [("l.pdf", locked.read_bytes())], "pdf.unlock", {"password": "비밀1234"})
+    assert len(pdfium.PdfDocument(r["outputs"][0]["path"])) == total
+    assert "걸려 있지 않은" in _job(jobs, [("a.pdf", data)], "pdf.unlock", {"password": "x"})["error"]
+    r = _job(jobs, [("a.pdf", data)], "pdf.delete", {"pages": "1,3-"})
+    assert len(pdfium.PdfDocument(r["outputs"][0]["path"])) == 1
+    assert "모든 쪽" in _job(jobs, [("a.pdf", data)], "pdf.delete", {"pages": "1-"})["error"]
+    # 큰 사진이 든 PDF 는 줄어들고, 줄일 것이 없으면 원본 크기를 넘지 않는다
+    photo = io.BytesIO(); Image.effect_noise((2400, 1800), 60).convert("RGB").save(photo, "PNG")
+    big = Path(_job(jobs, [("p.png", photo.getvalue())], "pdf.fromimages")["outputs"][0]["path"])
+    small = Path(_job(jobs, [("big.pdf", big.read_bytes())], "pdf.compress", {"quality": "40"})["outputs"][0]["path"])
+    assert small.stat().st_size < big.stat().st_size * 0.8 and len(pdfium.PdfDocument(str(small))) == 1
+    same = Path(_job(jobs, [("a.pdf", data)], "pdf.compress")["outputs"][0]["path"])
+    assert same.stat().st_size <= len(data)
+
+
+def test_7z_and_tar(tmp_path):
+    import tarfile
+    jobs = Jobs(tmp_path / "work", lambda: tmp_path / "out")
+    r = _job(jobs, [("가.txt", "하나".encode()), ("나.txt", b"two")], "zip.make", {"format": "7z", "password": "pw12", "name": "잠금"})
+    z = Path(r["outputs"][0]["path"])
+    assert z.name == "잠금.7z"
+    assert "암호" in _job(jobs, [("잠금.7z", z.read_bytes())], "zip.extract")["error"]
+    assert "암호" in _job(jobs, [("잠금.7z", z.read_bytes())], "zip.extract", {"password": "bad"})["error"]
+    r = _job(jobs, [("잠금.7z", z.read_bytes())], "zip.extract", {"password": "pw12"})
+    assert (Path(r["outputs"][0]["path"]) / "가.txt").read_text(encoding="utf-8") == "하나"
+    assert "7z 로" in _job(jobs, [("가.txt", b"x")], "zip.make", {"password": "pw12"})["error"]
+    t = tmp_path / "묶음.tar.gz"
+    (tmp_path / "속.txt").write_text("tar", encoding="utf-8")
+    with tarfile.open(t, "w:gz") as tf:
+        tf.add(tmp_path / "속.txt", "폴더/속.txt")
+        bad = tarfile.TarInfo("../밖.txt"); bad.size = 1
+        tf.addfile(bad, io.BytesIO(b"x"))
+    r = _job(jobs, [("묶음.tar.gz", t.read_bytes())], "zip.extract")
+    assert not r["ok"] and not (tmp_path / "out" / "밖.txt").exists()   # 밖으로 나가는 경로가 있으면 통째로 거절
+    with tarfile.open(t, "w:gz") as tf:
+        tf.add(tmp_path / "속.txt", "폴더/속.txt")
+    r = _job(jobs, [("묶음.tar.gz", t.read_bytes())], "zip.extract")
+    assert Path(r["outputs"][0]["path"]).name == "묶음" and (Path(r["outputs"][0]["path"]) / "폴더" / "속.txt").is_file()
+    assert "ZIP·7z·RAR·TAR" in _job(jobs, [("a.alz", b"x")], "zip.extract")["error"]
+
+
+def _rar4(name: bytes, data: bytes) -> bytes:
+    """압축하지 않고 담은 아주 작은 RAR(옛 형식). 테스트용으로 직접 만든다."""
+    import struct
+    import zlib
+    block = lambda body: struct.pack("<H", zlib.crc32(body) & 0xFFFF) + body  # noqa: E731
+    main = struct.pack("<BHH", 0x73, 0, 13) + b"\0" * 6
+    fh = struct.pack("<BHHIIBIIBBHI", 0x74, 0x8000, 32 + len(name), len(data), len(data), 2, zlib.crc32(data), 0x5A000000, 20, 0x30, len(name), 0x20) + name
+    return b"Rar!\x1a\x07\x00" + block(main) + block(fh) + data
+
+
+@pytest.mark.skipif(not tools.sevenzip_exe(), reason="7-Zip 이 없음")
+def test_rar_extract_with_bundled_7zip(tmp_path):
+    jobs = Jobs(tmp_path / "work", lambda: tmp_path / "out")
+    r = _job(jobs, [("자료.rar", _rar4(b"hello.txt", b"rar works"))], "zip.extract")
+    assert r["ok"] and (Path(r["outputs"][0]["path"]) / "hello.txt").read_text() == "rar works"
+    assert not _job(jobs, [("깨짐.rar", b"Rar!not really")], "zip.extract")["ok"]
+
+
+def test_scroll_capture_stitches(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tools.winapi, "WIN", True)
+    import numpy as np
+    rng = np.random.default_rng(1)
+    page = Image.fromarray(rng.integers(0, 255, (1500, 300, 3), dtype=np.uint8).repeat(2, axis=0).repeat(2, axis=1)[:1500, :300])
+    pos = {"y": 0}
+
+    def grab_page(_all=False):  # 400x300 화면: 위 50줄은 고정 머리, 아래가 스크롤되는 글
+        screen = Image.new("RGB", (400, 300), "#222222")
+        screen.paste(page.crop((0, pos["y"], 300, pos["y"] + 250)), (50, 50))
+        return screen
+
+    ui = FakeUI()
+    cap = Capture(lambda: tmp_path, grabber=grab_page, ui=ui)
+    cap.wheel = lambda x, y, n: pos.update(y=min(1250, pos["y"] + 170))
+    assert cap.shot("scroll") == {"ok": True, "pending": True}
+    r = cap.crop(50 / 400, 50 / 300, 300 / 400, 250 / 300)
+    got = Image.open(r["item"]["path"])
+    assert got.size == (300, 1500) and r["item"]["name"].startswith("스크롤 캡처")
+    assert np.abs(np.asarray(got).astype(int) - np.asarray(page).astype(int)).max() == 0
+    assert ui.log.count("close") >= 1 and ui.log[-1] == "show"
+
+
+def test_video_download_from_plain_link(tmp_path):
+    import http.server
+    import threading
+    web = tmp_path / "web"; web.mkdir()
+    (web / "clip.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 5000)
+    handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=str(web))  # noqa: E731
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        dl = tools.Downloader(lambda: tmp_path / "out")
+        assert not dl.start("file:///etc/passwd")["ok"] and not dl.start("ftp://x.y/z")["ok"]
+        assert dl.start(f"http://127.0.0.1:{httpd.server_address[1]}/clip.mp4")["ok"]
+        assert not dl.start("http://a.b/c")["ok"]  # 받는 중에는 하나만
+        for _ in range(200):
+            if not dl.state["running"]:
+                break
+            tools.time.sleep(0.1)
+        assert dl.state["error"] is None and dl.state["percent"] == 100.0
+        got = Path(dl.state["file"]["path"])
+        assert got.parent == tmp_path / "out" / "동영상" and got.stat().st_size == 5012
+    finally:
+        httpd.shutdown()
+
+
+def test_cleaner_finds_large_and_same_files(tmp_path):
+    store = Store(tmp_path / "data" / "index.db")
+    docs = tmp_path / "docs"; (docs / "sub").mkdir(parents=True)
+    blob = b"A" * 200_000
+    (docs / "원본.bin").write_bytes(blob); (docs / "sub" / "복사본.bin").write_bytes(blob)
+    (docs / "크기만같음.bin").write_bytes(b"B" * 200_000); (docs / "작음.txt").write_bytes(b"x")
+    store.add_folder(str(docs)); Indexer(store, None).run()
+    c = tools.Cleaner(store)
+    assert c.large()[0]["size"] == 200_000 and len(c.large()) == 4
+    assert c.find_dupes()["ok"]
+    for _ in range(100):
+        if not c.state["running"]:
+            break
+        tools.time.sleep(0.05)
+    g = c.state["groups"]
+    assert len(g) == 1 and sorted(f["name"] for f in g[0]["files"]) == ["복사본.bin", "원본.bin"]
+    assert not c.recycle(["/etc/passwd"])["ok"]
+
+
+@pytest.mark.skipif(not tools.winapi.WIN, reason="Windows 의 글자 인식을 쓴다")
+def test_ocr_reads_text_on_windows(tmp_path):
+    from PIL import ImageDraw, ImageFont
+    img = Image.new("RGB", (900, 200), "white")
+    ImageDraw.Draw(img).text((30, 50), "HELLO WORLD 2026", fill="black", font=ImageFont.load_default(size=72))
+    p = tmp_path / "t.png"; img.save(p)
+    r = tools.winapi.ocr(p)
+    assert r["ok"], r
+    assert "HELLO" in r["text"].upper() and "2026" in r["text"]

@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import threading
@@ -79,6 +80,31 @@ class WindowUI:
             threading.Timer(0.15, over.destroy).start()
 
 
+def start_tray(app, ui, quit_app):
+    """알림 영역(트레이) 아이콘. Windows 에서만."""
+    if sys.platform != "win32":
+        return None
+    import pystray
+    from PIL import Image, ImageDraw
+
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((4, 4, 60, 60), radius=16, fill=(86, 105, 255, 255))
+    d.ellipse((17, 17, 39, 39), outline="white", width=6)
+    d.line((36, 36, 47, 47), fill="white", width=6)
+    run = lambda fn: (lambda icon, item: threading.Thread(target=fn, daemon=True).start())  # noqa: E731
+    menu = pystray.Menu(
+        pystray.MenuItem("모아찾기 열기", run(ui.show), default=True),
+        pystray.MenuItem("영역 캡처", run(lambda: app.capture.shot("region"))),
+        pystray.MenuItem("전체 화면 캡처", run(lambda: app.capture.shot("full"))),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("끝내기", run(quit_app)),
+    )
+    icon = pystray.Icon("MoaFinder", img, "모아찾기", menu)
+    icon.run_detached()
+    return icon
+
+
 def start_hotkeys(actions: list[tuple[int, str, object]]) -> list[str]:
     """Ctrl+Alt+글쇠 전역 단축키(Windows). 등록된 것의 이름을 돌려준다."""
     if sys.platform != "win32":
@@ -111,6 +137,7 @@ def main(argv=None) -> int:
     ap.add_argument("--serve", action="store_true", help="서버만 띄우고 주소를 출력한다")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--url-file", help="화면 주소를 이 파일에 적는다(창 없는 실행 파일 점검용)")
+    ap.add_argument("--tray", action="store_true", help="창을 띄우지 않고 트레이에서 시작한다(자동 실행용)")
     args = ap.parse_args(argv)
 
     if args.serve or args.browser:
@@ -129,6 +156,20 @@ def main(argv=None) -> int:
         except KeyboardInterrupt:
             return 0
 
+    from . import winapi
+    inst = data_dir() / "instance.json"
+    if winapi.already_running():
+        # 이미 떠 있으면 그 창을 앞으로 불러오고 끝낸다.
+        try:
+            info = json.loads(inst.read_text(encoding="utf-8"))
+            import urllib.request
+            req = urllib.request.Request(f"http://127.0.0.1:{int(info['port'])}/api/show", data=b"{}", method="POST",
+                                         headers={"X-Token": str(info["token"]), "Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=3).close()
+        except Exception:
+            pass
+        return 0
+
     import webview  # pywebview
 
     holder: dict = {}
@@ -142,14 +183,45 @@ def main(argv=None) -> int:
 
     ui = WindowUI(webview)
     app = build(pick_folder, ui)
-    _, url = serve(app, args.port)
+    httpd, url = serve(app, args.port)
+    try:  # 두 번째로 켠 쪽이 이 창을 부를 수 있게(사용자 폴더 안, 실행할 때마다 바뀜)
+        inst.write_text(json.dumps({"port": httpd.server_address[1], "token": app.token}), encoding="utf-8")
+    except OSError:
+        pass
     ui.overlay_url = url.replace("/?k=", "/overlay.html?k=")
-    holder["win"] = ui.main = webview.create_window("모아찾기", url, width=1280, height=840, min_size=(860, 580))
+    holder["win"] = ui.main = webview.create_window("모아찾기", url, width=1280, height=840, min_size=(860, 580), hidden=args.tray)
+    quitting = threading.Event()
+
+    def quit_app():
+        quitting.set()
+        if holder.get("tray"):
+            try:
+                holder["tray"].stop()
+            except Exception:
+                pass
+        ui.main.destroy()
+
+    def on_closing():
+        # 닫아도 트레이에 남아 단축키가 계속 되게 한다(설정에서 끌 수 있음).
+        if quitting.is_set() or not app.tray or app.store.get("close_to_tray", "1") != "1":
+            return True
+        ui.main.hide()
+        return False
+
+    ui.main.events.closing += on_closing
+    try:
+        holder["tray"] = start_tray(app, ui, quit_app)
+        app.tray = holder["tray"] is not None
+    except Exception:
+        app.tray = False
+    if args.tray and not app.tray:
+        threading.Timer(1.0, ui.show).start()  # 트레이를 못 띄우면 숨은 채로 남지 않게
     try:
         cap = app.capture
         app.hotkeys = start_hotkeys([
             (ord("A"), "Ctrl+Alt+A 영역 캡처", lambda: cap.shot("region")),
             (ord("S"), "Ctrl+Alt+S 전체 캡처", lambda: cap.shot("full")),
+            (ord("W"), "Ctrl+Alt+W 창 캡처", lambda: cap.shot("window")),
             (ord("R"), "Ctrl+Alt+R 녹화 멈춤", cap.record_stop),
         ])
     except Exception:

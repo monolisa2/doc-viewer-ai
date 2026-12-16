@@ -15,7 +15,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: desktop
@@ -35,6 +35,10 @@ jobs:
           $base = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/main"
           Invoke-WebRequest "$base/onnx/model_quantized.onnx" -OutFile model/model_quantized.onnx
           Invoke-WebRequest "$base/tokenizer.json" -OutFile model/tokenizer.json
+      - name: 7-Zip 함께 넣기 (RAR 등 풀기용, LGPL)
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Copy-Item "$env:ProgramFiles\7-Zip\7z.exe", "$env:ProgramFiles\7-Zip\7z.dll", "$env:ProgramFiles\7-Zip\License.txt" bin\
       - name: 테스트 (뜻 검색 포함)
         env:
           MOAFINDER_MODEL: ${{ github.workspace }}\desktop\model
@@ -71,6 +75,22 @@ jobs:
           if (-not $n.ok) { throw "메모를 저장하지 못했습니다" }
           $nm = Invoke-RestMethod "$base/api/names?q=pdf" -Headers $h
           if ($nm.files.Count -lt 1) { throw "이름으로 찾기 결과가 없습니다" }
+          # 함께 넣은 실행 파일들: 7-Zip, ffmpeg(동영상 녹화), yt-dlp(동영상 받기)
+          if (-not (Get-ChildItem dist\MoaFinder -Recurse -Filter 7z.exe)) { throw "7-Zip 이 실행 파일에 들어가지 않았습니다" }
+          $rec = Invoke-RestMethod "$base/api/record/start" -Method Post -Headers $h -ContentType "application/json" -Body '{"kind":"mp4","seconds":3}'
+          if (-not $rec.ok) { throw "동영상 녹화를 시작하지 못했습니다: $($rec.error)" }
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $s = Invoke-RestMethod "$base/api/status" -Headers $h; if (-not $s.capture.rec.running -and -not $s.capture.rec.saving) { break } }
+          $list = Invoke-RestMethod "$base/api/capture/list" -Headers $h
+          $list.items | ForEach-Object { "$($_.name) $($_.size)" }
+          if (-not ($list.items | Where-Object { $_.name -like "*.mp4" })) { throw "동영상 녹화 파일이 없습니다: $($s.capture.rec.error)" }
+          $web = Start-Process python -ArgumentList "-m","http.server","8799","--bind","127.0.0.1","--directory","$env:RUNNER_TEMP" -PassThru -WindowStyle Hidden
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\clip.mp4", [byte[]](0,0,0,24,102,116,121,112,109,112,52,50) + (New-Object byte[] 5000))
+          Start-Sleep 2
+          $v = Invoke-RestMethod "$base/api/video/start" -Method Post -Headers $h -ContentType "application/json" -Body '{"url":"http://127.0.0.1:8799/clip.mp4"}'
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 1; $s = Invoke-RestMethod "$base/api/status" -Headers $h; if (-not $s.video.running) { break } }
+          $s.video | ConvertTo-Json -Depth 3
+          if (-not $s.video.file) { throw "동영상 받기가 되지 않았습니다: $($s.video.error)" }
+          Stop-Process -Id $web.Id -Force
           Stop-Process -Id $p.Id -Force
       - name: 설치 파일 만들기
         env:
