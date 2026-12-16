@@ -24,6 +24,11 @@ RUN cd hwp && node /usr/local/lib/node_modules/npm/bin/npm-cli.js ci --no-audit 
 ARG EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
 ENV EMBEDDING_MODEL=${EMBEDDING_MODEL}
 RUN python -c "import os; from fastembed import TextEmbedding; TextEmbedding(os.environ['EMBEDDING_MODEL'], cache_dir='/models')"
+# 검색 재정렬(리랭킹) 모델도 빌드 때 받아 둔다(약 570MB). RERANK_MODEL=off 로 빌드하면 받지 않는다.
+ARG RERANK_MODEL=onnx-community/bge-reranker-v2-m3-ONNX
+ENV RERANK_MODEL=${RERANK_MODEL}
+COPY worker/app/rerank_model.py ./app/rerank_model.py
+RUN touch app/__init__.py && python -m app.rerank_model
 
 COPY worker/app ./app
 COPY worker/hwp/extract.mjs ./hwp/extract.mjs
