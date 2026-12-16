@@ -113,7 +113,7 @@ param([string]$Path)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $rt = [System.Reflection.Assembly]::LoadWithPartialName('System.Runtime.WindowsRuntime')
-$ext = $rt.GetType('System.WindowsRuntimeExtensions')
+$ext = $rt.GetType('System.WindowsRuntimeSystemExtensions')
 $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.RandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
