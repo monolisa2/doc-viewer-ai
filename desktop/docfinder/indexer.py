@@ -6,6 +6,7 @@ import fnmatch
 import os
 import re
 import threading
+import traceback
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -103,7 +104,7 @@ class Indexer:
         self.lock = threading.Lock()
         self.stop_flag = threading.Event()
         self.exclude: list[str] = []
-        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0, "cloud": 0, "started": 0}
+        self.status = {"running": False, "phase": "idle", "done": 0, "total": 0, "current": "", "last_run": None, "last_added": 0, "cloud": 0, "started": 0, "error": None}
 
     def excluded(self, name: str) -> bool:
         """사용자가 빼 둔 이름인지. 줄마다 하나: 폴더·파일 이름 또는 *.tmp 같은 모양."""
@@ -132,7 +133,7 @@ class Indexer:
             self.stop_flag.clear()
             self.exclude = [x.strip().lower() for x in (self.store.get("exclude") or "").splitlines() if x.strip()][:200]
             st = self.status
-            st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0, cloud=0, started=time.time())
+            st.update(running=True, phase="scan", done=0, total=0, current="", last_added=0, cloud=0, started=time.time(), error=None)
             cloud = 0
             images_on = winapi.WIN and self.store.get("ocr_images", "0") == "1"
             known = self.store.known()
@@ -161,6 +162,7 @@ class Indexer:
                     continue
                 todo.append((p, s.st_size, s.st_mtime))
             self.store.replace_names(names)
+            self.store.set("found", str(len(seen) - cloud))
             gone = [v[0] for k, v in known.items() if k not in seen]
             self.store.delete_files(gone)
             # 최근에 고친 파일부터 읽는다(먼저 찾을 가능성이 높음).
@@ -188,9 +190,21 @@ class Indexer:
             # 2단계: 뜻 벡터를 뒤에서 채운다(중간에 꺼도 다음에 이어서).
             self.embed_pending()
             return True
+        except Exception as e:
+            # 무슨 일이 있어도 조용히 죽지 않는다: 이유를 화면과 기록 파일에 남기고, 다음 차례에 이어서 읽는다.
+            self.status["error"] = f"읽다가 멈췄습니다({type(e).__name__}). 잠시 뒤 이어서 읽습니다."
+            self.log(traceback.format_exc())
+            return True
         finally:
             self.status.update(running=False, phase="idle", current="", last_run=time.time())
             self.lock.release()
+
+    def log(self, text: str):
+        try:
+            with open(self.store.path.parent / "log.txt", "a", encoding="utf-8", errors="replace") as f:
+                f.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {text}\n")
+        except Exception:
+            pass
 
     def index_file(self, p: Path, size: int, mtime: float):
         if self.stop_flag.is_set():
@@ -212,7 +226,14 @@ class Indexer:
             error = str(e)
         except Exception as e:  # 파일 하나 때문에 전체가 멈추지 않게
             error = f"읽는 중 오류: {type(e).__name__}"
-        self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), chunks, error)
+        try:
+            self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), chunks, error)
+        except Exception as e:  # 저장이 안 되는 파일 하나 때문에 나머지를 못 읽는 일이 없게
+            self.log(f"{p}: {traceback.format_exc()}")
+            try:
+                self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), [], f"저장하는 중 오류: {type(e).__name__}")
+            except Exception:
+                pass
 
     def ocr_scanned(self):
         """글자가 없는(스캔한) PDF 를 글자 인식으로 읽는다. 오래 걸리므로 보통 문서를 다 읽은 뒤에 한다."""
@@ -291,6 +312,9 @@ class AutoIndexer(threading.Thread):
 
     def run(self):
         while self.alive:
-            self.indexer.run()
+            try:
+                self.indexer.run()
+            except Exception:
+                self.indexer.log(traceback.format_exc())
             self.wake.wait(self.every)
             self.wake.clear()

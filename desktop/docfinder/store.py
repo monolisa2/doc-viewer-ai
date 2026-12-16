@@ -58,6 +58,10 @@ END;
 EMBED_PER_FILE = 80   # 문서 하나에서 뜻 벡터를 붙이는 조각 수(앞에서부터, 약 4만 자)
 
 
+def clean_text(s: str) -> str:
+    return s.encode("utf-8", "replace").decode("utf-8").replace("\x00", "")
+
+
 def flatten(s: str) -> str:
     """공백을 모두 빼고 영문은 소문자로. 키워드 비교용."""
     return re.sub(r"\s+", "", s).lower()
@@ -136,6 +140,9 @@ class Store:
     def save_file(self, path: str, name: str, kind: str, size: int, mtime: float, now: float,
                   chunks: list[tuple[str | None, str, bytes | None]], error: str | None, status: str | None = None):
         """파일 하나의 색인을 통째로 바꾼다(옛 조각은 지움)."""
+        # 깨진 글자(짝 없는 대리 문자·NUL)가 섞이면 저장이 실패하므로 미리 바꾼다.
+        name = clean_text(name)
+        chunks = [(clean_text(loc) if loc else loc, clean_text(text), emb) for loc, text, emb in chunks]
         with self.lock:
             self.conn.execute("BEGIN")
             try:
@@ -252,7 +259,7 @@ class Store:
         c = self.q("SELECT count(*) AS n FROM chunks")[0]
         e = self.q("SELECT count(*) AS n FROM chunks WHERE emb IS NULL AND seq < ?", (EMBED_PER_FILE,))[0]
         n = self.q("SELECT count(*) AS n FROM names")[0]
-        return {"files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "pending": e["n"] or 0, "names": n["n"] or 0}
+        return {"found": int(self.get("found") or 0), "files": r["n"] or 0, "ok": r["ok"] or 0, "errors": r["err"] or 0, "chunks": c["n"] or 0, "pending": e["n"] or 0, "names": n["n"] or 0}
 
     def errors(self, limit: int = 200) -> list[dict]:
         return [dict(r) for r in self.q("SELECT path, name, error FROM files WHERE status = 'error' ORDER BY name LIMIT ?", (limit,))]

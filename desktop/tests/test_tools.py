@@ -426,3 +426,35 @@ def test_long_file_is_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(store_mod, "EMBED_PER_FILE", 2)
     assert store.count_pending() == 2 and len(store.pending_ids(100)) == 2
     store.close()
+
+
+def test_broken_text_does_not_stop_indexing(tmp_path, monkeypatch):
+    """깨진 글자가 든 파일이나 읽다 터지는 파일이 있어도 나머지를 끝까지 읽는다."""
+    from docfinder import indexer
+    from docfinder.extract import Part
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for i in range(6):
+        (docs / f"문서{i}.txt").write_text(f"{i}번 회의록 본문입니다.", encoding="utf-8")
+    real = indexer.read
+
+    def read(p):
+        if p.name == "문서2.txt":
+            return [Part("깨진 \ud800 글자와 \x00 가 섞인 회의록", None)]
+        return real(p)
+    monkeypatch.setattr(indexer, "read", read)
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    st = store.stats()
+    assert st["ok"] == 6 and st["found"] == 6 and a.indexer.status["error"] is None
+    real_save = store.save_file
+    monkeypatch.setattr(store, "save_file", lambda *x, **k: (_ for _ in ()).throw(RuntimeError("디스크")))
+    (docs / "새 문서.txt").write_text("새로 넣은 문서", encoding="utf-8")
+    assert a.indexer.run() is True          # 죽지 않고 끝난다
+    monkeypatch.setattr(store, "save_file", real_save)
+    a.indexer.run()
+    assert store.stats()["ok"] == 7
+    assert (tmp_path / "d" / "log.txt").is_file()
+    store.close()
