@@ -103,6 +103,9 @@ def read_chunks(path: str) -> tuple[list[tuple[str | None, str]], str | None]:
     """파일 하나를 읽어 조각으로 나눈다. (조각들, 못 읽은 이유). 따로 띄운 프로세스에서도 불린다."""
     p = Path(path)
     chunks: list[tuple[str | None, str]] = []
+    slow = os.environ.get("MOAFINDER_TEST_SLOW")     # 시험용: 이름에 이 말이 든 파일은 끝나지 않는 것처럼 군다
+    if slow and slow in p.name:
+        time.sleep(3600)
     try:
         for part in read(p):
             for c in chunk_text(part.text):
@@ -132,7 +135,7 @@ def _worker_init():
 
 PROC_MIN = 40          # 읽을 파일이 이보다 많을 때만 프로세스를 따로 띄운다(적으면 띄우는 시간이 더 든다)
 PROC_N = max(2, min(4, (os.cpu_count() or 4) - 1))
-STALL = 600            # 이 시간(초) 동안 하나도 못 끝내면 멈춘 것으로 보고 건너뛴다
+FILE_LIMIT = 180       # 파일 하나를 읽는 데 이 시간(초)이 넘으면 그 파일은 건너뛴다
 
 
 class Indexer:
@@ -288,30 +291,25 @@ class Indexer:
             pool.shutdown(wait=False, cancel_futures=True)
 
         pool = new_pool(PROC_N)
-        # 첫 파일로 프로세스가 뜨는지 본다. 안 뜨면(설치 환경 문제) 예전 방식으로 읽게 전부 돌려준다.
+        # 프로세스가 뜨는지 먼저 본다. 안 뜨면(설치 환경 문제) 예전 방식으로 읽게 전부 돌려준다.
         try:
-            first = pool.submit(read_chunks, str(todo[0][0]))
-            chunks, error = first.result(timeout=120)
+            pool.submit(os.getpid).result(timeout=120)
         except Exception:
             self.log("읽기 프로세스를 띄우지 못해 예전 방식으로 읽습니다.\n" + traceback.format_exc())
             kill(pool)
             return todo
         st["readers"] = "process"
-        self.save_read(todo[0], chunks, error)
-        st["done"] += 1
-        rest = list(reversed(todo[1:]))     # 뒤에서 꺼내 쓰므로 뒤집어 둔다(최근 파일 먼저)
-        flying: dict = {}
+        rest = list(reversed(todo))         # 뒤에서 꺼내 쓰므로 뒤집어 둔다(최근 파일 먼저)
+        flying: dict = {}                   # 일 맡긴 것 → (파일, 맡긴 시각). 프로세스 수만큼만 맡겨, 맡긴 것은 곧 읽히고 있는 것이다
         try:
             while (rest or flying) and not self.stop_flag.is_set():
-                while rest and len(flying) < PROC_N * 3:
+                while rest and len(flying) < PROC_N:
                     t = rest.pop()
-                    flying[pool.submit(read_chunks, str(t[0]))] = t
-                done, _ = wait(flying, timeout=STALL, return_when=FIRST_COMPLETED)
-                suspects = []
-                if not done:                 # 오래 아무것도 못 끝냄 → 날고 있던 것 모두 의심
-                    suspects = list(flying.values())
+                    flying[pool.submit(read_chunks, str(t[0]))] = (t, time.time())
+                done, _ = wait(flying, timeout=5, return_when=FIRST_COMPLETED)
+                suspects = []                # 프로세스가 죽을 때 읽고 있던 파일들
                 for fut in done:
-                    t = flying.pop(fut)
+                    t, _t0 = flying.pop(fut)
                     st["current"] = t[0].name
                     try:
                         chunks, error = fut.result()
@@ -322,18 +320,30 @@ class Indexer:
                         chunks, error = [], f"읽는 중 오류: {type(e).__name__}"
                     self.save_read(t, chunks, error)
                     st["done"] += 1
-                if suspects:
-                    # 프로세스가 죽었거나 멈췄다. 날고 있던 파일을 하나씩 따로 읽어, 문제 파일만 골라 건너뛴다.
-                    suspects += [t for t in flying.values() if t not in suspects]
+                now = time.time()
+                slow = [f for f, (t, t0) in flying.items() if now - t0 > FILE_LIMIT]
+                if slow and not suspects:    # 너무 오래 걸리는 파일은 건너뛴다(그 프로세스를 끝내야 하므로 모두 다시 띄운다)
+                    for f in slow:
+                        t, _t0 = flying.pop(f)
+                        st["current"] = t[0].name
+                        self.log(f"너무 오래 걸려 건너뜀: {t[0]}")
+                        self.save_read(t, [], f"읽는 데 너무 오래 걸려 건너뛰었습니다({FILE_LIMIT // 60}분 넘음).")
+                        st["done"] += 1
+                    rest.extend(t for t, _t0 in flying.values())
+                    flying.clear()
+                    kill(pool)
+                    pool = new_pool(PROC_N)
+                elif suspects:
+                    # 프로세스가 죽었다. 함께 읽던 파일을 하나씩 따로 읽어, 문제 파일만 골라 건너뛴다.
+                    suspects += [t for t, _t0 in flying.values()]
                     flying.clear()
                     kill(pool)
                     for t in suspects:
                         if self.stop_flag.is_set():
-                            rest.append(t)
-                            continue
+                            break
                         one = new_pool(1)
                         try:
-                            chunks, error = one.submit(read_chunks, str(t[0])).result(timeout=300)
+                            chunks, error = one.submit(read_chunks, str(t[0])).result(timeout=FILE_LIMIT)
                             one.shutdown(wait=False)
                         except Exception:
                             chunks, error = [], "읽다가 멈추거나 꺼져서 건너뛰었습니다(파일이 손상되었을 수 있어요)."

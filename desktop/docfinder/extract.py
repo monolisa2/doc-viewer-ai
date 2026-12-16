@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from defusedxml.ElementTree import fromstring as safe_fromstring
+from defusedxml.ElementTree import fromstring as safe_fromstring, iterparse as safe_iterparse
 
 
 class ReadError(Exception):
@@ -155,13 +155,30 @@ _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 
+XLSX_CHARS = 2_000_000     # 엑셀 하나에서 읽는 글자 한도(이보다 긴 표는 앞부분만). 수십만 줄짜리 표에 붙잡혀 있지 않게
+XLSX_STRINGS = 1_000_000
+
+
+def _stream(z: zipfile.ZipFile, name: str, tag: str):
+    """큰 XML 을 통째로 올리지 않고, tag 요소가 끝날 때마다 하나씩 준다(쓴 요소는 비운다)."""
+    if z.getinfo(name).file_size > MAX_INNER * 5:
+        raise ReadError("파일 안의 본문이 너무 큽니다.")
+    with z.open(name) as f:
+        for _, el in safe_iterparse(f, events=("end",)):
+            if el.tag == tag:
+                yield el
+                el.clear()
+
+
 def read_xlsx(data: bytes) -> list[Part]:
     z = _zip(data, "엑셀")
     names = set(z.namelist())
     shared: list[str] = []
     if "xl/sharedStrings.xml" in names:
-        for si in safe_fromstring(_zread(z, "xl/sharedStrings.xml")).findall(f"{_S}si"):
-            shared.append("".join(t.text or "" for t in si.iter(f"{_S}t")))
+        for si in _stream(z, "xl/sharedStrings.xml", f"{_S}si"):
+            shared.append("".join(t.text or "" for t in si.iter(f"{_S}t"))[:2000])
+            if len(shared) >= XLSX_STRINGS:
+                break
     # 시트 이름과 파일 연결
     rels = {}
     if "xl/_rels/workbook.xml.rels" in names:
@@ -176,9 +193,12 @@ def read_xlsx(data: bytes) -> list[Part]:
     if not sheets:
         sheets = [(n.rsplit("/", 1)[-1], n) for n in sorted(names, key=_num_key) if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)]
     out = []
+    budget = XLSX_CHARS
     for title, name in sheets:
+        if budget <= 0:
+            break
         rows = []
-        for row in safe_fromstring(_zread(z, name)).iter(f"{_S}row"):
+        for row in _stream(z, name, f"{_S}row"):
             vals = []
             for c in row.findall(f"{_S}c"):
                 t = c.get("t")
@@ -192,7 +212,11 @@ def read_xlsx(data: bytes) -> list[Part]:
                 if v.strip():
                     vals.append(v.strip())
             if vals:
-                rows.append(" | ".join(vals))
+                line = " | ".join(vals)
+                rows.append(line)
+                budget -= len(line) + 1
+                if budget <= 0:
+                    break
         if rows:
             out.append(Part("\n".join(rows), f"{title} 시트"))
     return out
