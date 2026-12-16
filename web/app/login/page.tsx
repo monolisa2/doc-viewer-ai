@@ -28,10 +28,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <span key={f} className={`badge type-${f.toLowerCase()}`}>{f}</span>
           ))}
         </div>
-        <h1>내 문서 보관·AI 질문은<br />로그인하고 쓰세요</h1>
+        <h1>로그인하면 할 수 있는 일</h1>
         <p className="lead">
-          올린 문서를 내 계정에 보관하고, 문서 내용으로 질문해 출처가 달린 답을 받습니다.{" "}
-          <b>파일 변환은 로그인 없이</b> <Link href="/">첫 화면</Link>에서 바로 쓸 수 있습니다.
+          <b>파일 변환은 로그인 없이</b> <Link href="/">첫 화면</Link>에서 바로 쓸 수 있어요.
+          <br />
+          로그인하면 문서를 내 보관함에 모아 두고, <b>AI에게 문서 내용을 물어볼 수 있어요.</b>
         </p>
         <div className="login-box">
           <form
@@ -59,25 +60,25 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <section className="features">
         <div className="feature">
           <div className="feature-icon" aria-hidden>🗂️</div>
-          <h2>내 문서 보관</h2>
-          <p>올린 문서를 계정에 보관하고 이름·형식·날짜로 찾습니다. 다른 사람은 볼 수 없습니다.</p>
+          <h2>내 문서 보관함</h2>
+          <p>올린 문서가 지워지지 않고 계속 남아요. 나만 볼 수 있고, 이름으로 찾을 수 있어요.</p>
         </div>
         <div className="feature">
           <div className="feature-icon" aria-hidden>📄</div>
-          <h2>설치 없이 바로 보기</h2>
-          <p>한글 문서도 브라우저에서 열립니다. 쪽 썸네일, 문서 안 찾기, 폭 맞춤을 지원합니다.</p>
+          <h2>프로그램 없이 열어 보기</h2>
+          <p>한글 프로그램이 없어도 한글 문서를 브라우저에서 바로 볼 수 있어요.</p>
         </div>
         <div className="feature">
           <div className="feature-icon" aria-hidden>💬</div>
-          <h2>요약·출처 달린 답</h2>
-          <p>올린 문서는 자동으로 요약되고, 질문하면 근거가 된 쪽 번호가 붙은 답을 받습니다.</p>
+          <h2>AI에게 문서 질문하기</h2>
+          <p>"이 계약서 계약 기간이 언제야?"처럼 물으면 올린 문서에서 답을 찾아, 몇 쪽에 있는지와 함께 알려 줘요.</p>
         </div>
       </section>
       <p className="muted fineprint">
-        파일 변환은 이 서버 안에서만 처리합니다.{" "}
+        파일 변환은 이 서버 밖으로 파일을 보내지 않아요.{" "}
         {env.llmProvider === "mock"
-          ? "시험용 설정이라 \"내 문서\"에 올린 문서 내용도 외부 AI로 보내지 않습니다."
-          : `"내 문서"에 올린 문서의 내용은 검색과 답변 생성을 위해 외부 AI API(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : ", 임베딩 API"})로 전송됩니다.`}
+          ? "지금은 시험용 설정이라 AI 질문 기능도 문서 내용을 밖으로 보내지 않아요."
+          : `AI 질문 기능은 답을 만들기 위해 올린 문서의 내용을 AI 회사(${env.llmProviderLabel}${env.embeddingProvider === "local" ? "" : " 등"})의 서버로 보냅니다.`}
         <br />
         <Link href="/privacy">개인정보 처리방침</Link> · <Link href="/terms">이용약관</Link>
       </p>
