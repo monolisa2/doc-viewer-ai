@@ -85,6 +85,7 @@ class WindowUI:
         self.overlay_url = ""
         self.visible = True
         self.tray = None
+        self.quick = None          # 빠른 찾기 창(숨겨 두었다가 단축키로 띄운다)
 
     def hide(self):
         if self.main:
@@ -95,6 +96,28 @@ class WindowUI:
         if self.main:
             self.visible = True
             self.main.show()
+
+    def show_quick(self):
+        if self.quick:
+            try:
+                self.quick.show()
+                self.quick.evaluate_js("window.focusQuick && window.focusQuick()")
+            except Exception:
+                pass
+
+    def hide_quick(self):
+        if self.quick:
+            try:
+                self.quick.hide()
+            except Exception:
+                pass
+
+    def poke(self):
+        """큰 창이 상태를 바로 다시 받아 가게 한다."""
+        try:
+            self.main.evaluate_js("window.Moa && window.Moa.refresh()")
+        except Exception:
+            pass
 
     def notify(self, text: str):
         if self.tray:
@@ -127,6 +150,7 @@ def start_tray(app, ui, quit_app):
     run = lambda fn: (lambda icon, item: threading.Thread(target=fn, daemon=True).start())  # noqa: E731
     menu = pystray.Menu(
         pystray.MenuItem("모아찾기 열기", run(ui.show), default=True),
+        pystray.MenuItem("빠른 찾기", run(ui.show_quick)),
         pystray.MenuItem("영역 캡처", run(lambda: app.capture.shot("region"))),
         pystray.MenuItem("전체 화면 캡처", run(lambda: app.capture.shot("full"))),
         pystray.Menu.SEPARATOR,
@@ -246,6 +270,9 @@ def main(argv=None) -> int:
         pass
     ui.overlay_url = url.replace("/?k=", "/overlay.html?k=")
     holder["win"] = ui.main = webview.create_window("모아찾기", url, width=1280, height=840, min_size=(860, 580), hidden=args.tray)
+    ui.quick = webview.create_window("빠른 찾기", url.replace("/?k=", "/quick.html?k="), width=760, height=500, frameless=True, on_top=True,
+                                     hidden=True, easy_drag=False, resizable=False)
+    ui.quick.events.closing += lambda: (ui.hide_quick(), quitting.is_set())[1]   # 닫기는 숨기기로(끝낼 때만 진짜로 닫음)
     quitting = threading.Event()
 
     def quit_app():
@@ -255,6 +282,10 @@ def main(argv=None) -> int:
                 holder["tray"].stop()
             except Exception:
                 pass
+        try:
+            ui.quick.destroy()
+        except Exception:
+            pass
         ui.main.destroy()
 
     def on_closing():
@@ -276,7 +307,7 @@ def main(argv=None) -> int:
         threading.Timer(1.0, ui.show).start()  # 트레이를 못 띄우면 숨은 채로 남지 않게
     hk = Hotkeys()
     cap = app.capture
-    acts = {"region": lambda: cap.shot("region"), "full": lambda: cap.shot("full"), "window": lambda: cap.shot("window"), "recstop": cap.record_stop}
+    acts = {"region": lambda: cap.shot("region"), "full": lambda: cap.shot("full"), "window": lambda: cap.shot("window"), "recstop": cap.record_stop, "quick": ui.show_quick}
 
     def apply_hotkeys() -> list[str]:
         letters = app.hotkey_letters()

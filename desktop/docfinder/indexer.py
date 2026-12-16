@@ -6,6 +6,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,8 @@ MAX_FILE = 100 * 1024 * 1024
 MAX_NAMES = 500_000  # 이름 색인에 담는 파일 수 한도
 CHUNK = 500
 OVERLAP = 80
+READERS_N = max(2, min(6, (os.cpu_count() or 4) - 1))   # 함께 읽는 파일 수
+EMBED_BATCH = 128   # 한 번에 뜻 벡터를 붙이는 조각 수
 # 사용자 문서가 아닌 폴더는 건너뛴다.
 SKIP_DIRS = {
     "node_modules", ".git", ".svn", "__pycache__", "$recycle.bin", "system volume information", "appdata",
@@ -51,6 +54,10 @@ def chunk_text(text: str, size: int = CHUNK, overlap: int = OVERLAP) -> list[str
         out.append(cur)
     return out
 
+
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".gif", ".webp"}
+IMAGE_MIN, IMAGE_MAX = 15 * 1024, 25 * 1024 * 1024   # 아이콘처럼 작은 그림, 너무 큰 그림은 건너뛴다
+IMAGE_BATCH = 12
 
 OCR_MAX_PAGES = 60   # 스캔 문서 하나에서 글자를 읽을 쪽 수 한도
 
@@ -118,6 +125,7 @@ class Indexer:
                 # 글자 읽기가 생기기 전에 '글자 없음'으로 적어 둔 스캔 문서를 한 번 다시 읽는다.
                 self.store.delete_files([r["id"] for r in self.store.q("SELECT id FROM files WHERE status = 'error' AND error LIKE '%글자가 없는%'")])
                 self.store.set("ocr_pass", "1")
+            images_on = winapi.WIN and self.store.get("ocr_images", "0") == "1"
             known = self.store.known()
             seen: set[str] = set()
             todo: list[tuple[Path, int, float]] = []
@@ -129,11 +137,12 @@ class Indexer:
                     continue
                 if len(names) < MAX_NAMES:
                     names.append((str(p), p.name, s.st_size, s.st_mtime))
-                if not file_type(p):
+                is_image = images_on and p.suffix.lower() in IMAGE_EXT
+                if not file_type(p) and not is_image:
                     continue
                 key = str(p)
                 seen.add(key)
-                if s.st_size > MAX_FILE:
+                if s.st_size > MAX_FILE or (is_image and not IMAGE_MIN <= s.st_size <= IMAGE_MAX):
                     continue
                 old = known.get(key)
                 if old and old[1] == s.st_size and abs(old[2] - s.st_mtime) < 1e-3:
@@ -144,14 +153,30 @@ class Indexer:
             self.store.delete_files(gone)
             # 최근에 고친 파일부터 읽는다(먼저 찾을 가능성이 높음).
             todo.sort(key=lambda t: -t[2])
+            # 1단계: 글자만 읽어 저장한다 → 낱말로는 바로 찾을 수 있다. 여러 파일을 함께 읽는다.
             st.update(phase="index", total=len(todo))
-            for p, size, mtime in todo:
+            pics = [t for t in todo if t[0].suffix.lower() in IMAGE_EXT]
+            todo = [t for t in todo if t[0].suffix.lower() not in IMAGE_EXT]
+            if todo:
+                with ThreadPoolExecutor(max_workers=READERS_N, thread_name_prefix="moa-read") as pool:
+                    for i in range(0, len(todo), READERS_N * 4):
+                        if self.stop_flag.is_set():
+                            break
+                        part = todo[i:i + READERS_N * 4]
+                        st["current"] = part[0][0].name
+                        for _ in pool.map(lambda t: self.index_file(*t), part):
+                            st["done"] += 1
+            # 그림 속 글자: 여러 장씩 묶어 Windows 글자 인식에 넘긴다.
+            for i in range(0, len(pics), IMAGE_BATCH):
                 if self.stop_flag.is_set():
                     break
-                st["current"] = p.name
-                self.index_file(p, size, mtime)
-                st["done"] += 1
+                part = pics[i:i + IMAGE_BATCH]
+                st["current"] = part[0][0].name
+                self.index_images(part)
+                st["done"] += len(part)
             st["last_added"] = st["done"]
+            # 2단계: 뜻 벡터를 뒤에서 채운다(중간에 꺼도 다음에 이어서).
+            self.embed_pending()
             return True
         finally:
             self.status.update(running=False, phase="idle", current="", last_run=time.time())
@@ -177,10 +202,35 @@ class Indexer:
                     chunks.append((f"{part.where} · 스캔", c, None))
             if chunks:
                 error = None
-        if chunks and self.embedder:
-            vecs = self.embedder.encode([f"{p.stem}\n{c[1]}" for c in chunks])
-            chunks = [(loc, text, v.astype(np.float16).tobytes()) for (loc, text, _), v in zip(chunks, vecs)]
         self.store.save_file(str(p), p.name, kind, size, mtime, time.time(), chunks, error)
+
+    def index_images(self, part: list[tuple[Path, int, float]]):
+        r = winapi.ocr_many([p for p, _, _ in part])
+        texts = r.get("texts") if r.get("ok") else None
+        for i, (p, size, mtime) in enumerate(part):
+            t = (texts[i] if texts and i < len(texts) else "").strip()
+            # 글자가 거의 없는 그림(사진 등)은 'skip' 으로 적어 두고 다시 읽지 않는다. 인식이 실패했으면 적지 않아 다음에 다시 해 본다.
+            if texts is None:
+                continue
+            chunks = [("그림 속 글자", c, None) for c in chunk_text(t)] if len(re.sub(r"\s", "", t)) >= 8 else []
+            self.store.save_file(str(p), p.name, "image", size, mtime, time.time(), chunks, None, status=None if chunks else "skip")
+
+    def embed_pending(self):
+        if not self.embedder:
+            return
+        st = self.status
+        total = self.store.count_pending()
+        if not total:
+            return
+        st.update(phase="embed", done=0, total=total, current="")
+        while not self.stop_flag.is_set():
+            rows = self.store.pending_embs(EMBED_BATCH)
+            if not rows:
+                break
+            st["current"] = rows[0]["name"]
+            vecs = self.embedder.encode([f"{Path(r['name']).stem}\n{r['text']}" for r in rows])
+            self.store.set_embs([(r["id"], v.astype(np.float16).tobytes()) for r, v in zip(rows, vecs)])
+            st["done"] = min(total, st["done"] + len(rows))
 
 
 class AutoIndexer(threading.Thread):
@@ -191,12 +241,21 @@ class AutoIndexer(threading.Thread):
         self.indexer = indexer
         self.every = every
         self.wake = threading.Event()
+        self.alive = True
 
     def kick(self):
         self.wake.set()
 
+    def stop(self):
+        """끝낸다(돌고 있던 작업이 멈출 때까지 기다림)."""
+        self.alive = False
+        self.indexer.stop_flag.set()
+        self.wake.set()
+        if self.is_alive():
+            self.join(30)
+
     def run(self):
-        while True:
+        while self.alive:
             self.indexer.run()
             self.wake.wait(self.every)
             self.wake.clear()

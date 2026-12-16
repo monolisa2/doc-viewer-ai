@@ -11,8 +11,8 @@
     return res.json();
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", doc: "워드", xlsx: "엑셀", xls: "엑셀", pptx: "PPT", ppt: "PPT", mail: "메일", html: "웹문서", txt: "텍스트" };
-  const FILTERS = [["", "전체"], ["hwp", "한글"], ["pdf", "PDF"], ["word", "워드"], ["excel", "엑셀"], ["ppt", "파워포인트"], ["mail", "메일"], ["txt", "텍스트"]];
+  const KIND = { pdf: "PDF", hwp: "한글", hwpx: "한글", docx: "워드", doc: "워드", xlsx: "엑셀", xls: "엑셀", pptx: "PPT", ppt: "PPT", mail: "메일", html: "웹문서", txt: "텍스트", image: "그림" };
+  const FILTERS = [["", "전체"], ["hwp", "한글"], ["pdf", "PDF"], ["word", "워드"], ["excel", "엑셀"], ["ppt", "파워포인트"], ["mail", "메일"], ["image", "그림"], ["txt", "텍스트"]];
   const PERIODS = [[0, "기간 전체"], [7, "최근 1주"], [30, "최근 1달"], [365, "최근 1년"]];
   const EXAMPLES = ["계약 기간이 언제까지야?", "연차 휴가는 며칠", "올해 부서별 예산", "지난 회의에서 정한 것"];
 
@@ -256,14 +256,14 @@
     state.inbox = s.inbox; $("inboxPath").textContent = s.inbox + (s.inboxOn ? "" : " (지금은 찾을 폴더에서 빠져 있어요. 파일을 넣으면 다시 등록됩니다)");
     // 왼쪽 아래 상태
     $("indexState").innerHTML = ix.running
-      ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
+      ? (ix.phase === "scan" ? `폴더를 살펴보는 중…` : ix.phase === "embed" ? `뜻 분석 중 <b>${ix.done.toLocaleString()}/${ix.total.toLocaleString()}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div><span class="mini-note">낱말로는 벌써 찾을 수 있어요</span>` : `문서 읽는 중 <b>${ix.done}/${ix.total}</b><div class="mini-bar"><div style="width:${ix.total ? (ix.done / ix.total) * 100 : 0}%"></div></div>`)
       : `읽어 둔 문서 <b>${st.ok.toLocaleString()}개</b>`;
     // 내 폴더 화면
     $("stats").innerHTML = [[st.ok, "읽어 둔 문서"], [st.chunks, "찾을 수 있는 조각"], [st.errors, "읽지 못한 파일"]]
       .map(([n, label]) => `<div class="stat card"><b>${Number(n).toLocaleString()}</b><span>${label}</span></div>`).join("");
     $("progressCard").hidden = !ix.running;
     if (ix.running) {
-      $("progressText").textContent = ix.phase === "scan" ? "폴더를 살펴보는 중…" : `문서 읽는 중 ${ix.done}/${ix.total}`;
+      $("progressText").textContent = ix.phase === "scan" ? "폴더를 살펴보는 중…" : ix.phase === "embed" ? `뜻 분석 중 ${ix.done.toLocaleString()}/${ix.total.toLocaleString()} · 낱말로는 벌써 찾을 수 있어요` : `문서 읽는 중 ${ix.done}/${ix.total}`;
       $("progressFile").textContent = ix.current || "";
       $("progressBar").style.width = `${ix.total ? (ix.done / ix.total) * 100 : 5}%`;
     }
@@ -286,6 +286,7 @@
     refreshOnboard();
     refreshRecent(st.ok);
     document.querySelectorAll(".nav").forEach((b) => { if (s.disabled.includes(b.dataset.view)) b.hidden = true; });
+    if (s.ask) { show("find"); $("q").value = s.ask; search(s.ask); }
     hooks.status.forEach((f) => f(s));
     return s;
   }

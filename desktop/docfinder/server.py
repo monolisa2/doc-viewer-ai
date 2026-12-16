@@ -33,7 +33,7 @@ UI_DIR = Path(__file__).parent / "ui"
 
 
 class App:
-    HOTKEYS = (("region", "A", "영역 캡처"), ("full", "S", "전체 캡처"), ("window", "W", "창 캡처"), ("recstop", "R", "녹화 멈춤"))
+    HOTKEYS = (("region", "A", "영역 캡처"), ("full", "S", "전체 캡처"), ("window", "W", "창 캡처"), ("recstop", "R", "녹화 멈춤"), ("quick", "F", "빠른 찾기"))
 
     def __init__(self, store: Store, embedder, pick_folder=None, auto_every: float = 600, ui=None, grabber=None, policy: dict | None = None):
         # policy: 회사에서 미리 정해 두는 값(policy.json). disable 에 든 기능은 화면에서 숨기고 요청도 거절한다.
@@ -58,12 +58,13 @@ class App:
         self.cleaner = Cleaner(store)
         self.ui = ui
         self.tray = False               # 트레이 아이콘이 떠 있는지
+        self.ask: str | None = None     # 빠른 찾기 창에서 "큰 창에서 모두 보기"로 넘긴 말(큰 창이 한 번 받아 간다)
         self.hotkeys: list[str] = []    # 등록된 단축키(창 실행 + Windows 에서만)
 
     def settings(self) -> dict:
         return {"outDir": str(self.out_dir()), "autostart": winapi.get_autostart(), "canAutostart": winapi.autostart_command() is not None,
                 "closeToTray": self.store.get("close_to_tray", "1") == "1", "tray": self.tray, "canPick": self.pick_folder is not None,
-                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN,
+                "afterCapture": self.store.get("after_capture", "edit"), "ocrScans": self.store.get("ocr_scans", "1") == "1", "canOcr": winapi.WIN, "ocrImages": self.store.get("ocr_images", "0") == "1",
                 "hotkeys": self.hotkey_letters(), "hotkeyNames": {k: n for k, _, n in self.HOTKEYS}, "canHotkeys": self.apply_hotkeys is not None,
                 "outDirLocked": bool(self.policy.get("outDir")) and not self.store.get("out_dir")}
 
@@ -75,6 +76,9 @@ class App:
             if b["ocrScans"]:
                 self.store.set("ocr_pass", "0")   # 다음에 훑을 때 스캔 문서를 다시 읽는다
                 self.auto.kick()
+        if "ocrImages" in b:
+            self.store.set("ocr_images", "1" if b["ocrImages"] else "0")
+            self.auto.kick()
         if isinstance(b.get("hotkeys"), dict):
             new = {k: str(v).upper() for k, v in b["hotkeys"].items() if k in self.hotkey_letters()}
             merged = {**self.hotkey_letters(), **new}
@@ -132,6 +136,10 @@ class App:
             unique_path(folder, safe_name(title, "메모") + ".txt").write_text(f"{n['title']}\n\n{n['body']}" if n["title"] else n["body"], encoding="utf-8-sig")
         return {"ok": True, "folder": str(folder), "count": len(notes)}
 
+    def take_ask(self) -> str | None:
+        q, self.ask = self.ask, None
+        return q
+
     def start_background(self):
         self.auto.start()
         self.watcher.sync(self.store.folders())
@@ -186,7 +194,7 @@ class App:
             "stats": self.store.stats(), "index": dict(self.indexer.status), "folders": self.store.folders(),
             "semantic": self.embedder is not None, "canPick": self.pick_folder is not None,
             "capture": {"version": self.capture.version, "rec": dict(self.capture.rec), "pending": self.capture.pending is not None},
-            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled),
+            "outDir": str(self.out_dir()), "platform": sys.platform, "hotkeys": self.hotkeys, "window": self.ui is not None, "disabled": sorted(self.disabled), "ask": self.take_ask(),
             "inbox": str(self.inbox_dir()), "inboxOn": str(self.inbox_dir().resolve()) in self.store.folders(),
             "video": dict(self.video.state), "dupes": {k: self.cleaner.state[k] for k in ("running", "done", "total")},
         }
@@ -373,7 +381,7 @@ def make_handler(app: App):
                 if u.path == "/api/search":
                     kind = (q.get("kind") or [""])[0] or None
                     res = app.searcher.search(one("q")[:300], kind, since=_num(one("since")))
-                    if res["files"]:
+                    if res["files"] and not one("quick"):   # 빠른 찾기는 글자를 칠 때마다 찾으므로 기록하지 않는다
                         app.remember(one("q"))
                     return self._json(res)
                 if u.path == "/api/notices":
@@ -470,6 +478,17 @@ def make_handler(app: App):
                 return self._json(app.cleaner.recycle(b.get("paths") if isinstance(b.get("paths"), list) else []))
             if u.path == "/api/settings":
                 return self._json(app.set_settings(b))
+            if u.path == "/api/quick/hide":
+                if app.ui:
+                    app.ui.hide_quick()
+                return self._json({"ok": True})
+            if u.path == "/api/quick/full":
+                app.ask = str(b.get("q") or "")[:300] or None
+                if app.ui:
+                    app.ui.hide_quick()
+                    app.ui.show()
+                    app.ui.poke()
+                return self._json({"ok": True})
             if u.path == "/api/show":
                 if app.ui:
                     app.ui.show()

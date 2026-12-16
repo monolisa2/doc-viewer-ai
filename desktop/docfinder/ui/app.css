@@ -376,3 +376,5 @@ button:disabled { opacity: .45; cursor: default; }
 .dropveil > div { background: #fff; border: 2px dashed #4f46e5; border-radius: 20px; padding: 34px 48px; text-align: center; box-shadow: 0 20px 60px rgba(30, 27, 75, .18); }
 .dropveil span { font-size: 40px; display: block; } .dropveil strong { font-size: 20px; } .dropveil p { margin: 6px 0 0; color: var(--muted); }
 @media (max-width: 760px) { .inbox { flex-direction: column; align-items: flex-start; } }
+.mini-note { display: block; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+.k-image { background: #e6f6fb; color: #0e7490; }

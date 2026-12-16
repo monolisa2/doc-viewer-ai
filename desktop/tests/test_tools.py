@@ -348,3 +348,37 @@ def test_scanned_pdf_path_with_fake_reader(tmp_path, monkeypatch):
     monkeypatch.setattr(winapi, "WIN", False)
     assert a.set_settings({"ocrScans": False})["ocrScans"] is False
     store.close()
+
+
+def test_text_in_images_with_fake_reader(tmp_path, monkeypatch):
+    from docfinder import winapi
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    import os
+    for name in ("영수증.png", "풍경.jpg", "아이콘.png"):
+        Image.frombytes("RGB", (300, 300), os.urandom(270000)).save(docs / name) if name != "아이콘.png" else Image.new("RGB", (16, 16)).save(docs / name)
+    monkeypatch.setattr(winapi, "WIN", True)
+    seen = []
+
+    def fake(images):
+        seen.extend(Path(i).name for i in images)
+        return {"ok": True, "texts": ["합계 38,500원 카드 결제 승인" if "영수증" in str(i) else " " for i in images], "lang": "ko"}
+
+    monkeypatch.setattr(winapi, "ocr_many", fake)
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    store.add_folder(str(docs))
+    a.indexer.run()
+    assert seen == [] and store.stats()["files"] == 0          # 꺼져 있으면 그림은 읽지 않는다
+    store.set("ocr_images", "1")
+    a.indexer.run()
+    assert sorted(seen) == ["영수증.png", "풍경.jpg"]             # 아주 작은 그림은 건너뜀
+    r = a.searcher.search("카드 결제", kind="image")
+    assert r["files"][0]["name"] == "영수증.png" and r["files"][0]["snippets"][0]["loc"] == "그림 속 글자"
+    assert store.stats()["ok"] == 1
+    a.indexer.run()
+    assert len(seen) == 2                                       # 글자 없는 그림도 다시 읽지 않는다
+    store.set("ocr_images", "0")
+    a.indexer.run()
+    assert store.stats()["files"] == 0
+    store.close()

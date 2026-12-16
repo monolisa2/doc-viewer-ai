@@ -287,7 +287,56 @@ def test_inbox_and_instant_pickup(tmp_path, embedder, monkeypatch):
         assert a.status()["inboxOn"] is True
     finally:
         a.watcher.stop()
-        time.sleep(2.5)
-        while a.indexer.status["running"]:
-            time.sleep(0.1)
+        time.sleep(2.0)   # 늦게 오는 변화 알림까지 지나간 뒤
+        a.auto.stop()
         store.close()
+
+
+def test_two_stage_index_and_vector_cache(tmp_path, docs, embedder):
+    """글자만 먼저 읽어도 낱말로 찾아지고, 뜻 벡터는 나중에 붙는다. 벡터 캐시는 새로 붙은 것만 더 읽는다."""
+    if embedder is None:
+        pytest.skip("내장 모델 필요")
+    store = Store(tmp_path / "t" / "index.db")
+    a = App(store, embedder)
+    store.add_folder(str(docs))
+    real = a.indexer.embed_pending
+    a.indexer.embed_pending = lambda: None
+    a.indexer.run()
+    st = store.stats()
+    assert st["chunks"] > 0 and st["pending"] == st["chunks"]
+    assert a.searcher.search("지체상금")["files"][0]["name"] == "용역계약서_가상.docx"   # 낱말로는 벌써 찾아짐
+    assert a.searcher._n == 0
+    real()
+    assert store.stats()["pending"] == 0
+    assert a.searcher.search("월급날이 언제야?")["files"][0]["name"].startswith("취업규칙")
+    n = a.searcher._n
+    assert n == st["chunks"]
+    (docs / "새 문서.txt").write_text("구내식당 점심은 11시 30분부터 1시까지 운영합니다.", encoding="utf-8")
+    a.indexer.embed_pending = real
+    a.indexer.run()
+    assert a.searcher.search("구내식당 점심 시간")["files"][0]["name"] == "새 문서.txt" and a.searcher._n == n + 1
+    store.close()
+
+
+def test_names_only_changed_rows(tmp_path):
+    store = Store(tmp_path / "n2" / "index.db")
+    store.replace_names([("/a/가.txt", "가.txt", 1, 1.0), ("/a/나.txt", "나.txt", 2, 2.0)])
+    store.replace_names([("/a/가.txt", "가.txt", 1, 1.0), ("/a/다.txt", "다.txt", 3, 3.0)])
+    assert sorted(r["name"] for r in store.q("SELECT name FROM names")) == ["가.txt", "다.txt"]
+    store.close()
+
+
+def test_quick_search_handoff(app):
+    httpd, url = serve(app)
+    try:
+        base = url.split("/?")[0]
+        assert _get(url.replace("/?k=", "/quick.html?k="))[0] == 200
+        from urllib.parse import quote
+        assert _get(base + "/api/search?quick=1&q=" + quote("지체상금"), app.token)[0] == 200
+        assert app.history() == []                      # 빠른 찾기는 기록하지 않는다
+        req = urllib.request.Request(base + "/api/quick/full", data=json.dumps({"q": "지체상금"}).encode(), headers={"X-Token": app.token, "Content-Type": "application/json"})
+        urllib.request.urlopen(req).close()
+        assert json.loads(_get(base + "/api/status", app.token)[1])["ask"] == "지체상금"
+        assert json.loads(_get(base + "/api/status", app.token)[1])["ask"] is None   # 한 번만
+    finally:
+        httpd.shutdown()

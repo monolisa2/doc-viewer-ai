@@ -21,24 +21,32 @@ class Embedder:
         self.tok.enable_truncation(max_length=max_tokens)
         self.tok.enable_padding()
         opts = ort.SessionOptions()
-        opts.intra_op_num_threads = 2  # 색인 중에도 PC가 느려지지 않게
+        opts.enable_cpu_mem_arena = False   # 메모리를 쥐고 있지 않게(속도는 같고 수백 MB 덜 쓴다)
+        import os
+        opts.intra_op_num_threads = max(2, min(4, (os.cpu_count() or 4) // 2))  # 색인 중에도 PC가 느려지지 않게 코어의 절반까지만
         self.sess = ort.InferenceSession(str(model_dir / "model_quantized.onnx"), opts, providers=["CPUExecutionProvider"])
         self.inputs = {i.name for i in self.sess.get_inputs()}
         self.lock = threading.Lock()
 
-    def encode(self, texts: list[str], kind: str = "passage", batch: int = 16) -> np.ndarray:
+    def encode(self, texts: list[str], kind: str = "passage", batch: int = 8) -> np.ndarray:
         prefix = "query: " if kind == "query" else "passage: "
         texts = [prefix + t for t in texts]
-        out = []
-        for i in range(0, len(texts), batch):
-            enc = self.tok.encode_batch(texts[i:i + batch])
-            ids = np.array([e.ids for e in enc], dtype=np.int64)
-            mask = np.array([e.attention_mask for e in enc], dtype=np.int64)
+        if not texts:
+            return np.zeros((0, DIM), np.float32)
+        # 길이가 비슷한 글끼리 묶어 계산한다(짧은 글이 긴 글 길이만큼 빈칸을 채우느라 느려지지 않게).
+        encs = self.tok.encode_batch(texts)
+        order = sorted(range(len(encs)), key=lambda i: sum(encs[i].attention_mask))
+        res = np.zeros((len(texts), DIM), np.float32)
+        for i in range(0, len(order), batch):
+            idx = order[i:i + batch]
+            width = max(sum(encs[j].attention_mask) for j in idx)
+            ids = np.array([encs[j].ids[:width] for j in idx], dtype=np.int64)
+            mask = np.array([encs[j].attention_mask[:width] for j in idx], dtype=np.int64)
             feed = {"input_ids": ids, "attention_mask": mask}
             if "token_type_ids" in self.inputs:
                 feed["token_type_ids"] = np.zeros_like(ids)
             with self.lock:
                 hidden = self.sess.run(None, feed)[0]
             v = (hidden * mask[..., None]).sum(1) / np.maximum(mask.sum(1, keepdims=True), 1)
-            out.append(v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9))
-        return np.vstack(out).astype(np.float32) if out else np.zeros((0, DIM), np.float32)
+            res[idx] = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+        return res
