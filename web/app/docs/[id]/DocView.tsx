@@ -59,6 +59,11 @@ export default function DocView({ initial, initialPage }: { initial: DocRow; ini
           {doc.status === "ready" && doc.searchable === false && (
             <span className="badge scan" data-testid="scan-badge">스캔 문서라 검색·요약이 안 됩니다</span>
           )}
+          {doc.status === "ready" && doc.searchable !== false && doc.ocrPages > 0 && (
+            <p className="badge scan" data-testid="ocr-badge">
+              스캔 {doc.ocrPages}쪽을 글자 인식(OCR)으로 읽었습니다. 틀린 글자가 있을 수 있으니 원문과 함께 확인하세요.
+            </p>
+          )}
           {doc.summary && (
             <>
               <h3 style={{ fontSize: 15, marginBottom: 4 }}>요약</h3>

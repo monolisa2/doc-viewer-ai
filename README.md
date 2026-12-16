@@ -158,6 +158,7 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `EMBEDDING_URL`, `EMBEDDING_API_KEY` | 외부 API일 때 | `POST {URL}/embeddings` 형식의 제공사 |
 | `MAX_UPLOAD_MB`, `DAILY_QUESTION_LIMIT`, `DAILY_UPLOAD_LIMIT`, `DAILY_CONVERSION_LIMIT`, `DAILY_GUEST_CONVERSION_LIMIT` | | 50 / 30 / 20 / 30 / 20 |
 | `USAGE_TIMEZONE` | | 하루 한도의 날짜 기준, 기본 `Asia/Seoul` |
+| `OCR_ENABLED`, `OCR_LANG`, `OCR_MAX_PAGES` | | 스캔 쪽 OCR 켜기(기본 `1`), 언어 `kor+eng`, 문서당 최대 50쪽. `OCR_DPI`(300), `OCR_PSM`(6), `OCR_JOB_TIMEOUT_SEC`(900)도 있음 |
 | `AUTH_DEV_LOGIN` | | `1`이면 이메일 로그인(개발·자동 테스트 전용). 운영 설정에서는 강제로 꺼집니다 |
 | `DOMAIN`, `ACME_EMAIL` | 운영 예 | HTTPS 도메인과 인증서 알림 메일 |
 
@@ -300,8 +301,22 @@ Google AI Studio의 무료 등급 키로 실제 LLM 답변·요약과 평가를 
 | 사용자 격리 | 25/25 통과 (CSRF·탈퇴, 남의 대화 이름 바꾸기·삭제·다시 만들기 404 포함) |
 | 대화 관리 API | 18/18 통과 |
 | 문서 삭제·회원 탈퇴 후 데이터 없음 | 26/26 통과 (DB 7개 테이블 0행, 파일 디렉터리 없음, 처리 중 탈퇴 포함) |
-| 스캔 PDF 배지, 깨진 파일 failed + 다음 문서 처리 | 통과 |
+| 스캔 PDF OCR 배지, 깨진 파일 failed + 다음 문서 처리 | 통과 |
 | 한도 초과 429 | 31번째 질문, 21번째 업로드 429 |
+
+## 스캔 PDF 글자 인식(OCR)
+
+사진·스캔으로 만든 PDF도 검색·요약·질문이 됩니다. 무료 로컬 엔진 **Tesseract 5 + 한국어 학습 데이터**(`tesseract-ocr-kor`)를 쓰며,
+외부 API로 보내지 않습니다.
+
+- 어느 쪽을 읽나: PDF(와 DOCX 변환본)에서 추출 글자가 50자 미만이고 그림이 쪽 면적의 절반 이상인 쪽만. 글자가 있는 쪽은 그대로 씁니다.
+- 어디서 도나: 업로드 파일을 여는 다른 파서와 같이 **네트워크 없는 변환기 컨테이너**의 하위 프로세스에서, 쪽마다 60초·작업 전체 900초 제한을 받습니다.
+- 정확도: 300dpi로 그린 뒤 점 잡음을 미디언 필터로 줄이고 `--psm 6`(한 덩어리 글)으로 읽습니다. 잡음 섞인 샘플에서 기본값 `--psm 3`은 글자 배치를 잘못 잡아 크게 틀렸습니다.
+  기호만 남은 잡음 줄은 버립니다. OCR로 읽은 문서에는 **글자 인식(OCR)** 배지와 "틀린 글자가 있을 수 있다"는 안내가 붙습니다.
+- 확인: `samples/스캔본_가상.pdf`(기울어짐·점 잡음·JPEG 압축을 넣은 2쪽 가상 안내문)로 단위 테스트(`worker/tests/test_ocr.py`)와
+  평가 문항 4개(`eval/questions.json`의 `ocr`)를 두었습니다. Gemini(`gemini-3.5-flash-lite`) 실제 평가에서 **4/4**(OCR 전에는 문서가 검색 대상이 아니라 0/4),
+  기존 20문항 20/20, 문서 밖 5/5는 그대로입니다. 2쪽 OCR에 약 5초 걸렸습니다.
+- 한계: 손글씨, 복잡한 표·다단 편집은 정확도가 떨어집니다. 사진 파일(JPG·PNG) 업로드는 아직 받지 않습니다.
 
 ## 파일 변환 (SPEC 밖, 요청으로 추가)
 
@@ -430,7 +445,7 @@ docker compose up -d
 3. **LLM 기본 모델은 `claude-opus-5-5`**(`LLM_MODEL`로 변경). 답변 effort `medium`, 요약 `low`. 거절 시 서버 측 fallback(`fallbacks: "default"`)을 켜 두었습니다(`LLM_FALLBACKS=off`로 끔).
 4. **HWP/HWPX 뷰어는 `@rhwp/core`(WASM)로 브라우저에서 쪽 단위 SVG를 그립니다.** 읽기 전용 뷰어로 충분하다고 보고 편집기(iframe) 대신 코어 라이브러리를 썼습니다. 텍스트 추출도 rhwp를 먼저 써서 쪽 번호를 얻고, 실패하면 HWPX는 XML, HWP는 OLE 본문에서 직접 추출합니다.
 5. **DOCX·XLSX는 LibreOffice로 PDF 변환본을 만들어 PDF.js로 보여 줍니다.** XLSX 출처는 시트 이름과, 변환된 PDF에서 그 시트가 시작하는 쪽을 함께 씁니다.
-6. **스캔 PDF 판정:** 쪽당 추출 글자 수 평균이 50자 미만이면 검색·요약 불가로 표시하고(뷰어는 열림), OCR은 하지 않습니다(SPEC의 MVP 이후 과제).
+6. **스캔 PDF 판정:** 글자가 거의 없고(50자 미만) 그림이 쪽 절반 이상을 덮는 쪽은 OCR(tesseract, 한국어)로 읽습니다. `OCR_ENABLED=0`이면 예전처럼 쪽당 평균 50자 미만 문서를 검색·요약 불가로 표시합니다(뷰어는 열림).
 7. **하루 한도의 "하루"는 `Asia/Seoul` 자정 기준**이며, 형식 거부·용량 초과로 거절된 업로드와 답변 생성 전에 실패한 질문은 한도에서 빼지 않거나 되돌립니다.
 8. **실패한 문서의 "다시 시도"** 버튼과 API(`POST /api/documents/:id/retry`)를 두었습니다. 실패 카드의 사용성을 위해 추가했습니다.
 9. **개발용 로그인**(`AUTH_DEV_LOGIN=1`)과 **mock LLM**(`LLM_PROVIDER=mock`)은 키 없이 로컬과 자동 테스트를 돌리기 위한 것으로, 운영 설정에서는 꺼집니다.

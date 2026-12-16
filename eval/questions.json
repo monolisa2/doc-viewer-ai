@@ -29,6 +29,12 @@
     { "id": "q19", "question": "용역 계약금액과 신규 사업 총사업비를 각각 알려주세요.", "must_include": ["230,000,000", "12억원"], "sources": [{ "document": "용역계약서_가상.docx", "page": 1 }, { "document": "사업계획서_가상.hwpx", "page": 2 }], "tags": ["multi"] },
     { "id": "q20", "question": "개발팀 인건비 예산과 신규 사업의 개발 인력 수를 알려주세요.", "must_include": ["1,250,000,000", "6명"], "sources": [{ "document": "2026_예산_가상.xlsx", "page": 1 }, { "document": "사업계획서_가상.hwpx", "page": 2 }], "tags": ["multi", "table"] }
   ],
+  "ocr": [
+    { "id": "o01", "question": "회의실은 사용일 며칠 전까지 예약해야 하나요?", "must_include": ["3일"], "sources": [{ "document": "스캔본_가상.pdf", "page": 1 }], "tags": ["ocr"] },
+    { "id": "o02", "question": "출입 카드를 잃어버리면 재발급 비용은 얼마인가요?", "must_include": ["15,000"], "sources": [{ "document": "스캔본_가상.pdf", "page": 1 }], "tags": ["ocr"] },
+    { "id": "o03", "question": "체력단련비는 한 달에 얼마까지 지원하나요?", "must_include": ["50,000"], "sources": [{ "document": "스캔본_가상.pdf", "page": 2 }], "tags": ["ocr"] },
+    { "id": "o04", "question": "정보보안 교육은 언제까지 이수해야 하나요?", "must_include": ["6월 30일"], "sources": [{ "document": "스캔본_가상.pdf", "page": 2 }], "tags": ["ocr"] }
+  ],
   "not_found": [
     { "id": "n01", "question": "회사의 주차 지원 기준은 무엇인가요?" },
     { "id": "n02", "question": "법인카드 사용 한도는 얼마인가요?" },

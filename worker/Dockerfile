@@ -4,10 +4,10 @@ FROM node:22-bookworm-slim AS node
 FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 \
     FASTEMBED_CACHE_PATH=/models
-# LibreOffice(문서 변환)와 한글 글꼴. 매크로는 converter 가 사용자 프로필에서 끈다.
+# LibreOffice(문서 변환), 한글 글꼴, 스캔 쪽 OCR(tesseract + 한국어 학습 데이터). 매크로는 converter 가 사용자 프로필에서 끈다.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libreoffice-writer-nogui libreoffice-calc-nogui \
-      fonts-nanum fonts-noto-cjk \
+      fonts-nanum fonts-noto-cjk tesseract-ocr tesseract-ocr-kor \
  && rm -rf /var/lib/apt/lists/*
 # rhwp(@rhwp/core, WASM)를 돌릴 Node.js
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
