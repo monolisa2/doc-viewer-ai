@@ -15,6 +15,9 @@ from docfinder.search import Searcher, sentences, terms_of
 from docfinder.server import App, serve
 from docfinder.store import Store
 
+import sys
+# Windows 에서는 스캔한 PDF 견본도 글자 인식으로 읽힌다 → 읽은 문서가 하나 더 많다.
+N_OK = 6 if sys.platform == "win32" else 5
 SAMPLES = Path(__file__).resolve().parents[2] / "samples"
 MODEL = os.environ.get("MOAFINDER_MODEL")
 
@@ -85,7 +88,7 @@ def test_terms_and_sentences():
 
 def test_index_and_keyword_search(app):
     st = app.store.stats()
-    assert st["ok"] == 5 and st["errors"] == 2
+    assert st["ok"] == N_OK and st["ok"] + st["errors"] == 7
     r = app.searcher.search("지체상금")
     assert r["files"][0]["name"] == "용역계약서_가상.docx"
     assert any("지체상금" in s["text"] for s in r["summary"])
@@ -134,7 +137,7 @@ def test_server_requires_token_and_local_host(app):
         assert _get(base + "/api/status", "wrong")[0] == 401
         assert _get(base + "/api/status", app.token, host="evil.example")[0] == 403
         code, body = _get(base + "/api/status", app.token)
-        assert code == 200 and json.loads(body)["stats"]["ok"] == 5
+        assert code == 200 and json.loads(body)["stats"]["ok"] == N_OK
         assert _get(base + "/")[0] == 401            # 토큰 없는 화면 요청
         assert _get(url)[0] == 200
         assert _get(base + "/../store.py")[0] in (401, 404)
@@ -182,7 +185,8 @@ def test_kind_groups_and_period(app, docs):
     assert {f["kind"] for f in app.searcher.search("지체상금", kind="word")["files"]} == {"doc", "docx"}
     import time
     recent = app.searcher.search("지체상금", since=time.time() - 86400)["files"]
-    assert [f["name"] for f in recent] == ["용역계약서_가상.doc"]
+    names = [f["name"] for f in recent]
+    assert "용역계약서_가상.doc" in names and "용역계약서_가상.docx" not in names
 
 
 def test_history_settings_and_notes_export(app, tmp_path, monkeypatch):
