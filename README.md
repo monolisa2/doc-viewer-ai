@@ -114,7 +114,7 @@ openssl rand -base64 32   # 출력값을 AUTH_SECRET= 에 넣는다
 ```
 
 - Google 로그인을 쓰려면 `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`
-  (Google Cloud 콘솔 → OAuth 클라이언트, 승인된 리디렉션 URI: `http://localhost:3000/api/auth/callback/google`)
+  (만드는 법: [docs/google-login.md](docs/google-login.md), 내 PC용 리디렉션 URI: `http://localhost:3000/api/auth/callback/google`)
 - Claude로 답변·요약하려면 `ANTHROPIC_API_KEY`
 - 결제 없이 Gemini 무료 등급으로 답변·요약하려면 `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`
 - 키 없이 먼저 돌려 보려면 `AUTH_DEV_LOGIN=1`(이메일만으로 로그인), `LLM_PROVIDER=mock`(추출식 대체 답변)
@@ -404,7 +404,8 @@ SPEC의 "스펙에 없는 기능은 추가하지 않는다" 원칙과 별개로,
    - `AUTH_SECRET`(새로 생성), `AUTH_GOOGLE_ID/SECRET`, `ANTHROPIC_API_KEY`, `LLM_PROVIDER=anthropic`
    - `POSTGRES_PASSWORD`를 긴 임의 값으로
    - `AUTH_DEV_LOGIN`은 비워 둔다(운영 설정이 어차피 `0`으로 덮어씀)
-2. Google Cloud 콘솔의 OAuth 클라이언트에 `https://docs.example.com/api/auth/callback/google`을 리디렉션 URI로 추가한다.
+2. Google 로그인: [docs/google-login.md](docs/google-login.md)를 따라 OAuth 클라이언트를 만들고(`bash deploy/google-oauth.sh show 도메인`이 넣을 값을 모두 보여 줌),
+   `bash deploy/google-oauth.sh save`로 `.env`에 넣는다. 띄운 뒤 `bash deploy/google-oauth.sh check 도메인`으로 리디렉션 주소를 확인한다.
 3. 실행:
 
    ```bash
