@@ -3,6 +3,8 @@
 // 실행: node eval/run_eval.mjs [--base http://localhost:3000] [--email eval@example.com]
 //  - AUTH_DEV_LOGIN=1 서버: 이메일로 로그인(기본: 실행마다 새 사용자 → 하루 한도에 걸리지 않음)
 //  - 운영 서버: SESSION_COOKIE='authjs.session-token=...' 환경 변수로 로그인 세션을 넘긴다
+//  - --delay 6000: 질문 사이에 6초 쉰다(무료 등급 Gemini 의 분당 호출 한도용. 환경 변수 EVAL_DELAY_MS 와 같음)
+//  - --retries 4: 답변이 오류(LLM 한도·과부하 등)로 끝나면 15초부터 두 배씩(최대 90초) 기다려 다시 묻는다
 // 결과는 eval/results/<시각>.json 에도 저장한다. 청킹·검색 개수·프롬프트를 바꿀 때마다 다시 돌려 비교한다.
 import fs from "node:fs";
 import path from "node:path";
@@ -11,6 +13,10 @@ import { Client } from "./client.mjs";
 const args = Object.fromEntries(process.argv.slice(2).join(" ").split("--").filter(Boolean).map((s) => s.trim().split(/\s+/)));
 const here = import.meta.dirname;
 const set = JSON.parse(fs.readFileSync(path.join(here, "questions.json"), "utf8"));
+const intArg = (v, d) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : d);
+const delayMs = intArg(args.delay?.[0] ?? process.env.EVAL_DELAY_MS, 0);
+const retries = intArg(args.retries?.[0] ?? process.env.EVAL_RETRIES, 4);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const client = new Client(args.base);
 await client.login(args.email || `eval-${Date.now()}@example.com`);
 
@@ -22,7 +28,7 @@ for (const name of set.documents) {
   if (!doc) {
     const up = await client.upload(name, fs.readFileSync(path.join(here, "..", "samples", name)));
     if (up.status !== 202) throw new Error(`upload ${name}: ${up.status} ${JSON.stringify(up.body)}`);
-    const r = await client.waitReady(up.body.id);
+    const r = await client.waitReady(up.body.id, 600_000); // 요약 LLM 이 한도에 걸려 기다리는 시간까지
     doc = r.body.document;
     console.log(`업로드 ${name}: ${doc.status} (${(r.ms / 1000).toFixed(1)}초)`);
   }
@@ -33,8 +39,35 @@ const norm = (s) => s.replace(/\s+/g, "").toLowerCase();
 const NOT_FOUND = "찾지 못했습니다";
 const rows = [];
 
+// 질문 하나를 묻는다. 서버가 오류 이벤트(LLM 429·503 등)나 5xx 로 답하면 기다렸다가 다시 묻는다.
+// 하루 질문 한도(429 + 한도 안내)는 기다려도 풀리지 않으므로 다시 묻지 않는다.
+let asked = 0;
+let failStreak = 0;
+let stopped = false;
+async function ask(question) {
+  const r = await askOnce(question);
+  failStreak = r.error ? failStreak + 1 : 0;
+  // 연달아 실패하면(LLM 하루 한도 소진 등) 남은 질문을 더 기다리지 않고 멈춘다.
+  if (failStreak >= 3 && !stopped) {
+    stopped = true;
+    console.log("질문 3개가 연달아 실패해 멈춥니다. 서버 로그(LLM 하루 한도·키)를 확인하세요. 남은 문항은 FAIL 로 셉니다.");
+  }
+  return r;
+}
+async function askOnce(question) {
+  for (let attempt = 0; ; attempt++) {
+    if (asked++ && delayMs) await sleep(delayMs);
+    const r = await client.chat(question);
+    const transient = r.error && (r.status >= 500 || (r.status === 200 && r.error) || (r.status === 429 && !/한도/.test(r.error)));
+    if (!transient || attempt >= retries) return r;
+    const wait = Math.min(90_000, 15_000 * 2 ** attempt);
+    console.log(`  오류(${r.status} ${String(r.error).slice(0, 40)}), ${wait / 1000}초 뒤 다시 묻기 ${attempt + 1}/${retries}`);
+    await sleep(wait);
+  }
+}
+
 for (const q of set.questions) {
-  const r = await client.chat(q.question);
+  const r = stopped ? { error: "중단됨" } : await ask(q.question);
   const answer = r.error ? "" : r.answer ?? "";
   const missing = q.must_include.filter((m) => !norm(answer).includes(norm(m)));
   const sourceOk = q.sources.every((s) =>
@@ -47,7 +80,7 @@ for (const q of set.questions) {
     answer, citations: (r.citations ?? []).map((c) => `${c.filename}:${c.page ?? c.locator}`), error: r.error ?? null, question: q.question });
 }
 for (const q of set.not_found) {
-  const r = await client.chat(q.question);
+  const r = stopped ? { error: "중단됨" } : await ask(q.question);
   const ok = !r.error && (r.answer ?? "").includes(NOT_FOUND);
   rows.push({ id: q.id, kind: "not_found", answerOk: ok, sourceOk: ok && !(r.citations ?? []).length, pass: ok, answer: r.answer, citations: [], error: r.error ?? null, question: q.question });
 }

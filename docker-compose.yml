@@ -75,7 +75,7 @@ services:
       db: { condition: service_healthy }
       embed: { condition: service_healthy }
       web: { condition: service_started }  # web 이 마이그레이션을 적용한다
-    networks: [internal, egress]  # egress: Claude API 호출(요약)
+    networks: [internal, egress]  # egress: LLM API 호출(요약, Claude 또는 Gemini)
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 

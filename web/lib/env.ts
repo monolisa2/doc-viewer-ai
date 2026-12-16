@@ -4,6 +4,29 @@ const num = (v: string | undefined, d: number) => {
   return Number.isFinite(n) && n > 0 ? n : d;
 };
 
+export type LlmProvider = "anthropic" | "gemini" | "mock";
+export const DEFAULT_MODELS: Record<LlmProvider, string> = {
+  anthropic: "claude-opus-5-5",
+  gemini: "gemini-3.5-flash-lite", // 무료 등급 하루 한도가 넉넉한 쪽(gemini-3.5-flash 는 하루 20회)
+  mock: "mock",
+};
+
+function llmProvider(): LlmProvider {
+  const p = (process.env.LLM_PROVIDER || "anthropic").toLowerCase();
+  return p === "gemini" || p === "mock" ? p : "anthropic";
+}
+
+/** LLM_MODEL 이 비었거나 다른 공급자의 모델(예: gemini 인데 claude-…)이면 공급자 기본 모델을 쓴다.
+ * 그래서 LLM_PROVIDER 한 줄만 바꿔도 전환된다. */
+function llmModel(): string {
+  const provider = llmProvider();
+  const m = (process.env.LLM_MODEL || "").trim();
+  if (!m) return DEFAULT_MODELS[provider];
+  if (provider === "gemini" && !m.startsWith("gemini")) return DEFAULT_MODELS.gemini;
+  if (provider === "anthropic" && m.startsWith("gemini")) return DEFAULT_MODELS.anthropic;
+  return m;
+}
+
 export const env = {
   databaseUrl: process.env.DATABASE_URL ?? "",
   fileStorageDir: process.env.FILE_STORAGE_DIR ?? "/data/files",
@@ -11,11 +34,14 @@ export const env = {
   dailyQuestionLimit: num(process.env.DAILY_QUESTION_LIMIT, 30),
   dailyUploadLimit: num(process.env.DAILY_UPLOAD_LIMIT, 20),
   usageTimezone: process.env.USAGE_TIMEZONE ?? "Asia/Seoul",
-  // LLM
-  llmProvider: (process.env.LLM_PROVIDER ?? "anthropic") as "anthropic" | "mock",
-  llmModel: process.env.LLM_MODEL || "claude-opus-5-5",
+  // LLM: LLM_PROVIDER 한 줄로 anthropic(Claude) / gemini(Google, 무료 등급 가능) / mock 을 바꾼다.
+  llmProvider: llmProvider(),
+  llmModel: llmModel(),
   llmEffort: (process.env.LLM_EFFORT || "medium") as "low" | "medium" | "high",
   llmFallbacks: process.env.LLM_FALLBACKS ?? "default",
+  llmMaxRetries: num(process.env.LLM_MAX_RETRIES, 5), // gemini: 429·503 에 다시 보낼 횟수
+  llmTimeoutMs: num(process.env.LLM_TIMEOUT_SEC, 120) * 1000,
+  geminiBaseUrl: (process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com/v1beta").replace(/\/$/, ""),
   // 임베딩
   embeddingProvider: (process.env.EMBEDDING_PROVIDER ?? "local") as "local" | "openai_compatible",
   embeddingUrl: process.env.EMBEDDING_URL ?? "http://embed:8001",

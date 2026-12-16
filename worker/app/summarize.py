@@ -1,5 +1,6 @@
 """문서 요약: 5줄 요약 + 키워드 5개.
-전체 텍스트가 약 5만 자 이하면 한 번에, 넘으면 구간별로 요약한 뒤 다시 합쳐 요약한다."""
+전체 텍스트가 약 5만 자 이하면 한 번에, 넘으면 구간별로 요약한 뒤 다시 합쳐 요약한다.
+LLM_PROVIDER=anthropic 이면 Claude, gemini 면 Google Gemini(app/gemini.py), mock 이면 키 없이 도는 단순 요약."""
 import json
 import re
 from collections import Counter
@@ -33,6 +34,13 @@ def _anthropic():
 
 
 def _call(prompt: str, structured: bool) -> str:
+    if config.LLM_PROVIDER == "gemini":
+        from . import gemini
+        try:
+            return gemini.generate(SYSTEM, prompt, max_tokens=16000, effort=config.LLM_SUMMARY_EFFORT,
+                                   schema=SCHEMA if structured else None)
+        except gemini.GeminiRefusal as e:
+            raise RuntimeError("요약 요청이 거절되었습니다.") from e
     kwargs = {}
     if config.LLM_FALLBACKS != "off":
         kwargs = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}

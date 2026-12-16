@@ -14,9 +14,29 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")
 FILE_STORAGE_DIR = os.environ.get("FILE_STORAGE_DIR", "/data/files")
 JOBS_DIR = os.environ.get("JOBS_DIR", "/data/jobs")
 
-# LLM (요약)
-LLM_PROVIDER = os.environ.get("LLM_PROVIDER", "anthropic")  # anthropic | mock
-LLM_MODEL = os.environ.get("LLM_MODEL") or "claude-opus-5-5"
+# LLM (요약): LLM_PROVIDER 한 줄로 anthropic | gemini | mock 을 바꾼다.
+DEFAULT_MODELS = {"anthropic": "claude-opus-5-5", "gemini": "gemini-3.5-flash-lite", "mock": "mock"}
+LLM_PROVIDER = (os.environ.get("LLM_PROVIDER") or "anthropic").lower()
+if LLM_PROVIDER not in DEFAULT_MODELS:
+    LLM_PROVIDER = "anthropic"
+
+
+def _llm_model() -> str:
+    """LLM_MODEL 이 비었거나 다른 공급자의 모델이면 공급자 기본 모델을 쓴다(web/lib/env.ts 와 같은 규칙)."""
+    m = (os.environ.get("LLM_MODEL") or "").strip()
+    if not m:
+        return DEFAULT_MODELS[LLM_PROVIDER]
+    if LLM_PROVIDER == "gemini" and not m.startswith("gemini"):
+        return DEFAULT_MODELS["gemini"]
+    if LLM_PROVIDER == "anthropic" and m.startswith("gemini"):
+        return DEFAULT_MODELS["anthropic"]
+    return m
+
+
+LLM_MODEL = _llm_model()
+LLM_MAX_RETRIES = _int("LLM_MAX_RETRIES", 5)  # gemini: 429·503 에 다시 보낼 횟수
+LLM_TIMEOUT_SEC = _int("LLM_TIMEOUT_SEC", 120)
+GEMINI_BASE_URL = (os.environ.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
 LLM_SUMMARY_EFFORT = os.environ.get("LLM_SUMMARY_EFFORT", "low")
 LLM_FALLBACKS = os.environ.get("LLM_FALLBACKS", "default")  # default | off
 

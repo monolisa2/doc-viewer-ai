@@ -59,7 +59,9 @@ LLM_PROVIDER=mock
 
 - `AUTH_DEV_LOGIN=1`: Google 설정 없이 이메일만으로 로그인합니다(내 PC에서 써 볼 때만).
 - `LLM_PROVIDER=mock`: Claude API 키 없이 돌려 봅니다. 답변 품질은 낮습니다.
-  Claude로 제대로 쓰려면 `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=발급받은 키`로 바꿉니다
+  결제 없이 실제 AI로 써 보려면 `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=발급받은 키`로 바꿉니다
+  ([Gemini로 무료 테스트하기](#gemini로-무료-테스트하기-결제-없이) 참고).
+  Claude로 쓰려면 `LLM_PROVIDER=anthropic`, `ANTHROPIC_API_KEY=발급받은 키`로 바꿉니다
   (키는 https://console.anthropic.com 에서 발급, 이 파일에만 적고 다른 곳에 올리지 않습니다).
 
 ### 4단계. 실행
@@ -112,6 +114,7 @@ openssl rand -base64 32   # 출력값을 AUTH_SECRET= 에 넣는다
 - Google 로그인을 쓰려면 `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`
   (Google Cloud 콘솔 → OAuth 클라이언트, 승인된 리디렉션 URI: `http://localhost:3000/api/auth/callback/google`)
 - Claude로 답변·요약하려면 `ANTHROPIC_API_KEY`
+- 결제 없이 Gemini 무료 등급으로 답변·요약하려면 `LLM_PROVIDER=gemini`, `GEMINI_API_KEY`
 - 키 없이 먼저 돌려 보려면 `AUTH_DEV_LOGIN=1`(이메일만으로 로그인), `LLM_PROVIDER=mock`(추출식 대체 답변)
 
 ```bash
@@ -125,8 +128,8 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 
 | 서비스 | 역할 | 네트워크 |
 |---|---|---|
-| `web` | Next.js 16(App Router) 화면 + API, Auth.js 로그인 | 내부 + 외부(Google, Claude) |
-| `worker` | 문서 처리 큐(추출 → 청킹 → 임베딩 → 요약) | 내부 + 외부(Claude) |
+| `web` | Next.js 16(App Router) 화면 + API, Auth.js 로그인 | 내부 + 외부(Google, Claude 또는 Gemini) |
+| `worker` | 문서 처리 큐(추출 → 청킹 → 임베딩 → 요약) | 내부 + 외부(Claude 또는 Gemini) |
 | `converter` | 업로드 파일을 여는 모든 작업(LibreOffice 변환, rhwp, PDF·XLSX·HWPX·HWP 텍스트 추출) | **네트워크 없음**, 읽기 전용 루트, 작업당 120초·1.5GB 제한 |
 | `embed` | 로컬 다국어 임베딩(fastembed, 키 불필요) | 내부 전용 |
 | `db` | Postgres 16 + pgvector + pg_trgm | 내부 전용 |
@@ -141,10 +144,12 @@ DB 마이그레이션은 web 컨테이너가 뜰 때 자동으로 적용됩니�
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 운영 예 | Google OAuth 클라이언트 |
 | `AUTH_URL` | 운영 예 | 접속 주소. 운영 설정에서는 `https://$DOMAIN`으로 자동 설정 |
 | `ANTHROPIC_API_KEY` | `LLM_PROVIDER=anthropic`이면 예 | Claude API 키. 코드에는 넣지 않고 이 환경 변수로만 읽습니다 |
-| `LLM_PROVIDER` | | `anthropic`(기본) 또는 `mock` |
-| `LLM_MODEL` | | 기본 `claude-opus-5-5` |
-| `LLM_EFFORT`, `LLM_SUMMARY_EFFORT` | | 답변 `medium`, 요약 `low` |
-| `LLM_FALLBACKS` | | 거절 시 서버 측 대체 모델 사용(`default`) / 끄기(`off`) |
+| `GEMINI_API_KEY` | `LLM_PROVIDER=gemini`이면 예 | Google Gemini API 키(무료 등급 가능). 이 환경 변수로만 읽고 요청 헤더로만 보냅니다 |
+| `LLM_PROVIDER` | | `anthropic`(기본), `gemini`, `mock` 중 하나. 이 한 줄로 전환합니다 |
+| `LLM_MODEL` | | 비우면 공급자 기본값: `claude-opus-5-5` / `gemini-3.5-flash-lite`. 다른 공급자의 모델명이면 무시 |
+| `LLM_EFFORT`, `LLM_SUMMARY_EFFORT` | | 답변 `medium`, 요약 `low` (Gemini에서는 `thinkingLevel`로 전달) |
+| `LLM_FALLBACKS` | | (anthropic 전용) 거절 시 서버 측 대체 모델 사용(`default`) / 끄기(`off`) |
+| `LLM_MAX_RETRIES`, `LLM_TIMEOUT_SEC` | | (gemini) 429·5xx 재시도 횟수 5, 호출 제한 시간 120초 |
 | `POSTGRES_USER/PASSWORD/DB` | | DB 계정. Compose가 `DATABASE_URL`을 만들어 줍니다 |
 | `EMBEDDING_PROVIDER` | | `local`(기본, 키 없음) 또는 `openai_compatible` |
 | `EMBEDDING_MODEL`, `EMBEDDING_DIM` | | 기본 `paraphrase-multilingual-MiniLM-L12-v2`, 384 |
@@ -230,13 +235,63 @@ SESSION_COOKIE_A='__Secure-authjs.session-token=...' SESSION_COOKIE_B='__Secure-
 
 `deletion_test.mjs`는 계정을 실제로 지우므로 운영 서버에서는 돌리지 않습니다.
 
+### Gemini로 무료 테스트하기 (결제 없이)
+
+Google AI Studio의 무료 등급 키로 실제 LLM 답변·요약과 평가를 돌릴 수 있습니다. 카드 등록이 필요 없습니다.
+
+1. https://aistudio.google.com/apikey 에 Google 계정으로 들어가 **Create API key**로 키를 만듭니다.
+2. `.env`에서 아래 세 줄을 바꿉니다. Claude로 돌아갈 때는 `LLM_PROVIDER=anthropic` 한 줄만 바꾸면 됩니다
+   (`LLM_MODEL`을 비워 두면 공급자별 기본 모델을 씁니다).
+
+   ```
+   LLM_PROVIDER=gemini
+   GEMINI_API_KEY=발급받은 키
+   AUTH_DEV_LOGIN=1
+   ```
+
+3. 반영하고 평가를 돌립니다. 무료 등급은 **분당 호출 수 한도**가 있어 질문 사이에 6초씩 쉬게 합니다.
+   한도(429)나 일시 과부하(503)에 걸리면 서버가 Google이 알려 준 시간만큼 기다렸다가 다시 보내고(`LLM_MAX_RETRIES`, 기본 5회),
+   그래도 실패한 질문은 평가 스크립트가 15초부터 두 배씩(최대 90초) 기다려 4번까지 다시 묻습니다(`--retries`).
+
+   ```bash
+   docker compose up -d --force-recreate
+   ```
+
+   ```bash
+   node eval/run_eval.mjs --delay 6000
+   ```
+
+   한 번 돌리면 질문 25회와 문서 요약 7건(약 32번 호출)이 가고 10분 안팎 걸립니다. 하루 호출 한도도 있으므로
+   여러 번 돌릴 때는 `--email eval-gemini@example.com`처럼 같은 계정을 쓰면 이미 처리된 문서를 다시 올리지 않습니다.
+4. 기본 모델은 `gemini-3.5-flash-lite`입니다. `gemini-3.5-flash`는 무료 등급 한도가 **모델당 하루 20회**라
+   평가 한 번(약 32회)도 끝나지 않아 기본값에서 뺐습니다. 다른 모델은 `LLM_MODEL=gemini-3.5-flash`처럼 바꿉니다
+   (모델별 무료 한도는 https://aistudio.google.com/rate-limit 에서 확인). 하루 한도를 넘으면 기다려도 풀리지 않으므로
+   서버는 다시 보내지 않고 바로 오류를 내며, 평가 스크립트는 3문항이 연달아 실패하면 멈춥니다.
+   `LLM_EFFORT`는 Gemini의 `thinkingLevel`로 전달됩니다.
+
+주의: 무료 등급에서는 Google이 입력·출력을 제품 개선에 쓸 수 있습니다. **가상 샘플 문서로 시험할 때만** 쓰고,
+실제 업무 문서·개인정보를 올리는 운영 환경에서는 유료 등급(또는 Claude)을 씁니다.
+
+#### Gemini로 실제 평가한 결과 (2026-12-16)
+
+이 저장소 개발 환경에서 무료 등급 키로 `node eval/run_eval.mjs --delay 6000`을 돌린 결과입니다(Compose 대신 같은 구성을 로컬 프로세스로 띄움, pgvector 1.0).
+프롬프트·청킹은 바꾸지 않았습니다(첫 회차부터 기준 통과).
+
+| 회차 | 모델 | 정답+출처 일치 | 문서 밖 "찾지 못했습니다" | 비고 |
+|---|---|---|---|---|
+| 0 | `gemini-3.5-flash` | 측정 불가 | – | 요약 7건 + 질문 13개쯤에서 **하루 20회 한도** 초과(429 `GenerateRequestsPerDayPerProjectPerModel-FreeTier`)로 중단 |
+| 1 | `gemini-3.5-flash-lite` (`LLM_MODEL` 지정) | **20/20** | **5/5** | 문서는 0회차에 처리된 것 재사용. 분당 한도 429 2번, 자동 재시도로 통과 |
+| 2 | 기본값(`LLM_PROVIDER=gemini`만 설정) | **20/20** | **5/5** | 새 계정으로 업로드·요약(Gemini)부터 다시. 분당 한도 429 1번·503 1번, 자동 재시도로 통과 |
+
+검색 재현율·근거 포함은 두 회차 모두 20/20. 후속 질문("그럼 휴게시간은?") 재작성과 출처 칩도 Gemini로 확인했습니다.
+
 ### 로컬에서 확인한 결과 (mock LLM)
 
 | 완료 기준 | 결과 |
 |---|---|
 | 5개 형식 ready + 뷰어 표시 | 통과 (Playwright로 PDF/DOCX/XLSX 캔버스, HWP/HWPX SVG 확인) |
 | 20쪽 PDF 2분 안에 ready | 통과 (약 2초) |
-| 평가 20문항 중 16 이상 | **mock으로는 10/20.** 검색 재현율 20/20, 근거 포함 20/20. 실제 Claude 점수는 키를 넣고 재야 합니다 |
+| 평가 20문항 중 16 이상 | **mock으로는 10/20.** 검색 재현율 20/20, 근거 포함 20/20. **Gemini(무료 등급)로는 20/20**(위 표). 실제 Claude 점수는 키를 넣고 재야 합니다 |
 | 문서 밖 5문항 "찾지 못했습니다" | 5/5 |
 | 사용자 격리 | 21/21 통과 (CSRF·탈퇴 항목 포함) |
 | 문서 삭제·회원 탈퇴 후 데이터 없음 | 26/26 통과 (DB 7개 테이블 0행, 파일 디렉터리 없음, 처리 중 탈퇴 포함) |
