@@ -458,3 +458,19 @@ def test_broken_text_does_not_stop_indexing(tmp_path, monkeypatch):
     assert store.stats()["ok"] == 7
     assert (tmp_path / "d" / "log.txt").is_file()
     store.close()
+
+
+def test_rename_inside_and_custom_name(tmp_path):
+    from docfinder.tools import ToolError, rename_inside
+    out = tmp_path / "out"
+    (out / "PDF").mkdir(parents=True)
+    f = out / "PDF" / "가.pdf"
+    f.write_bytes(b"x")
+    (out / "PDF" / "나.pdf").write_bytes(b"y")
+    t = rename_inside(out, str(f), "회의 자료")
+    assert t.name == "회의 자료.pdf" and t.is_file()
+    with pytest.raises(ToolError):
+        rename_inside(out, str(t), "나")              # 덮어쓰지 않는다
+    with pytest.raises(ToolError):
+        rename_inside(out, str(tmp_path / "밖.txt"), "x")   # 결과 폴더 밖은 안 됨
+    assert rename_inside(out, str(t), "..\\..\\밖으로").parent == out / "PDF"

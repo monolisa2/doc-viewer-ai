@@ -105,24 +105,24 @@
           </div>
           <div class="head-actions"><button class="btn" id="capFolder">저장 폴더 열기</button></div>
         </div>
+        <div class="sec-row"><h3 class="sec">찍기</h3>
+          <label class="inline-opt">누르고 나서 <select id="capDelay"><option value="0">바로</option><option value="3">3초 뒤</option><option value="5">5초 뒤</option></select> 찍기</label></div>
         <div class="cap-actions">
-          <button class="tile" id="capRegion" data-testid="cap-region"><span class="tile-ico" aria-hidden="true">⛶</span><strong>영역 캡처</strong><span>끌어서 고른 부분만</span></button>
-          <button class="tile" id="capFull" data-testid="cap-full"><span class="tile-ico" aria-hidden="true">🖥</span><strong>전체 화면</strong><span>보이는 화면 그대로</span></button>
-          <button class="tile" id="capWindow" hidden><span class="tile-ico" aria-hidden="true">▣</span><strong>창 캡처</strong><span>맨 앞에 있는 창 하나만</span></button>
-          <button class="tile" id="capScroll" hidden><span class="tile-ico" aria-hidden="true">⇵</span><strong>스크롤 캡처</strong><span>긴 화면을 내려 가며 한 장으로</span></button>
-          <button class="tile" id="capRec" data-testid="cap-rec"><span class="tile-ico" aria-hidden="true">⏺</span><strong id="capRecLabel">화면 녹화</strong><span id="capRecSub">GIF 또는 동영상(MP4)</span></button>
-          <div class="cap-opts card">
-            <label>찍기 전 기다리기
-              <select id="capDelay"><option value="0">바로</option><option value="3">3초</option><option value="5">5초</option></select>
-            </label>
-            <label>녹화 형식
-              <select id="capKind"><option value="gif">GIF (30초까지)</option><option value="mp4">동영상 MP4</option></select>
-            </label>
-            <label title="동영상(MP4)일 때만. PC에 따라 안 될 수 있어요.">PC 소리도 담기 <input type="checkbox" id="capSound"></label>
-            <label>녹화 길이
-              <select id="capSecs"><option value="5">5초</option><option value="10" selected>10초</option><option value="30">30초</option><option value="60">1분</option><option value="180">3분</option><option value="600">10분</option></select>
-            </label>
+          <button class="tile" id="capRegion" data-testid="cap-region"><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M16 5h4v4M20 15v4h-4M8 19H4v-4"/><path d="M9 9h6v6H9z"/></svg></span><strong>영역 캡처</strong><span>끌어서 고른 부분만</span><kbd data-hk="영역 캡처" hidden></kbd></button>
+          <button class="tile" id="capFull" data-testid="cap-full"><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 5h18v12H3zM9 21h6M12 17v4"/></svg></span><strong>전체 화면</strong><span>보이는 화면 그대로</span><kbd data-hk="전체 캡처" hidden></kbd></button>
+          <button class="tile" id="capWindow" hidden><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 9h16"/></svg></span><strong>창 캡처</strong><span>맨 앞에 있는 창 하나만</span><kbd data-hk="창 캡처" hidden></kbd></button>
+          <button class="tile" id="capScroll" hidden><span class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7 3h10v18H7zM12 7v10M9.5 14.5L12 17l2.5-2.5"/></svg></span><strong>스크롤 캡처</strong><span>긴 화면을 내려 가며 한 장으로</span></button>
+        </div>
+        <h3 class="sec">녹화</h3>
+        <div class="rec-card card" id="recCard">
+          <button class="rec-btn" id="capRec" data-testid="cap-rec"><i aria-hidden="true"></i><span id="capRecLabel">녹화 시작</span></button>
+          <div class="rec-opts">
+            <label>형식 <select id="capKind"><option value="gif">움직이는 그림 (GIF)</option><option value="mp4">동영상 (MP4)</option></select></label>
+            <label>길이 <select id="capSecs"><option value="5">5초</option><option value="10" selected>10초</option><option value="30">30초</option><option value="60">1분</option><option value="180">3분</option><option value="600">10분</option></select></label>
+            <label id="capSoundRow" title="PC에 따라 안 될 수 있어요."><input type="checkbox" id="capSound"> PC 소리도 담기</label>
           </div>
+          <p class="rec-help" id="capRecSub"></p>
+          <p class="error" id="capRecErr" hidden></p>
         </div>
         <p class="muted hotkeys" id="capHotkeys" hidden></p>
         <h3 class="sec">찍어 둔 그림</h3>
@@ -131,6 +131,7 @@
       <div id="capEdit" hidden data-testid="cap-edit">
         <div class="ed-bar card">
           <button class="btn" id="edBack">← 목록</button>
+          <label class="ed-name" title="이름을 고치고 Enter를 누르면 바뀝니다"><span>이름</span><input id="edName" autocomplete="off" spellcheck="false" data-testid="ed-name"></label>
           <div class="ed-tools" id="edTools" role="radiogroup" aria-label="도구"></div>
           <div class="ed-colors" id="edColors" role="radiogroup" aria-label="색"></div>
           <select id="edSize" aria-label="굵기"><option value="3">가늘게</option><option value="6" selected>보통</option><option value="12">굵게</option></select>
@@ -287,6 +288,7 @@
   </main>
 </div>
 <div class="dropveil" id="dropVeil" hidden><div><span aria-hidden="true">📥</span><strong>여기에 놓으면 보관함에 넣어요</strong><p>넣은 문서는 곧바로 읽어서 찾을 수 있게 됩니다.</p></div></div>
+<div class="countdown" id="countdown" hidden><div><b id="countNum">3</b><strong id="countTitle"></strong><p id="countText"></p><button class="btn" id="countCancel">취소</button></div></div>
 <div class="toast" id="toast" role="status" hidden></div>
 <script src="app.js"></script>
 <script src="tools.js"></script>

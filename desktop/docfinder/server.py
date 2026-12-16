@@ -27,7 +27,7 @@ from .search import Searcher
 from .store import Store
 from .watch import Watcher
 from . import winapi
-from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_inbox_dir, default_out_dir, safe_name, unique_path
+from .tools import MAX_UPLOAD, Capture, Cleaner, Downloader, Jobs, ToolError, default_inbox_dir, default_out_dir, describe, rename_inside, safe_name, unique_path
 
 UI_DIR = Path(__file__).parent / "ui"
 
@@ -531,6 +531,13 @@ def make_handler(app: App):
                 return self._json({"ok": True})
             if u.path == "/api/capture/crop":
                 return self._json(app.capture.crop(_num(b.get("x")), _num(b.get("y")), _num(b.get("w")), _num(b.get("h")), bool(b.get("cancel"))))
+            if u.path == "/api/file/rename":
+                try:
+                    t = rename_inside(app.out_dir(), str(b.get("path") or ""), str(b.get("name") or ""))
+                except ToolError as e:
+                    return self._json({"ok": False, "error": str(e)})
+                app.capture.version += 1
+                return self._json({"ok": True, "item": describe(t)})
             if u.path == "/api/capture/delete":
                 return self._json({"ok": app.capture.delete(str(b.get("name") or ""))})
             if u.path == "/api/capture/copy":

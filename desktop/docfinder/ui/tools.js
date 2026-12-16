@@ -23,6 +23,10 @@
       el.addEventListener("click", () => openEditor(it));
       g.appendChild(el);
     });
+    if (cap.openNewRec) {
+      cap.openNewRec = false;
+      if (cap.items[0] && cap.items[0].name !== firstBefore && isGif(cap.items[0])) { openEditor(cap.items[0]); toast("녹화를 저장했어요."); }
+    }
     if (cap.waitNew && cap.items[0] && cap.items[0].name !== firstBefore) {
       cap.waitNew = false;
       if ((await api("/api/settings")).afterCapture === "clip") toast("찍어서 클립보드에 넣었어요."); else openEditor(cap.items[0]);
@@ -32,6 +36,8 @@
   async function shoot(mode) {
     if (cap.busy) return;
     cap.busy = true;
+    const tile = { region: "capRegion", full: "capFull", window: "capWindow", scroll: "capScroll" }[mode];
+    $(tile)?.classList.add("busy");
     try {
       const r = await api("/api/capture/shot", { mode, delay: Number($("capDelay").value) });
       if (!r.ok) return toast(r.error || "찍지 못했습니다.");
@@ -40,30 +46,60 @@
       if (!r.crop && (await api("/api/settings")).afterCapture === "clip") return toast(r.copied ? "찍어서 클립보드에 넣었어요." : "찍어서 저장했어요.");
       await openEditor(r.item, r.crop ? "crop" : null);
       toast(r.crop ? "쓸 부분을 끌어서 잘라 주세요." : r.copied ? "찍어서 클립보드에도 넣었어요." : "찍었어요.");
-    } finally { cap.busy = false; }
+    } finally { cap.busy = false; $(tile)?.classList.remove("busy"); }
   }
   $("capRegion").addEventListener("click", () => shoot("region"));
   $("capFull").addEventListener("click", () => shoot("full"));
   $("capWindow").addEventListener("click", () => shoot("window"));
   $("capScroll").addEventListener("click", () => shoot("scroll"));
   $("capFolder").addEventListener("click", async () => { const r = await api("/api/open", { path: `${window.Moa.state.status.outDir}`, reveal: false }); if (!r.ok) toast(r.error); });
+  // 녹화: 누르면 3·2·1 을 세고 시작한다(창이 숨기 때문에 무슨 일이 일어날지 먼저 알려 준다).
+  const secsText = () => $("capSecs").selectedOptions[0].textContent;
+  function countdown(title, text, n = 3) {
+    return new Promise((done) => {
+      const box = $("countdown"); box.hidden = false;
+      $("countTitle").textContent = title; $("countText").textContent = text; $("countNum").textContent = n;
+      const end = (ok) => { clearInterval(t); box.hidden = true; $("countCancel").onclick = null; done(ok); };
+      const t = setInterval(() => { n -= 1; if (n <= 0) end(true); else $("countNum").textContent = n; }, 1000);
+      $("countCancel").onclick = () => end(false);
+    });
+  }
   $("capRec").addEventListener("click", async () => {
     const rec = window.Moa.state.status?.capture.rec;
-    const r = rec?.running ? await api("/api/record/stop", {}) : await api("/api/record/start", { seconds: Number($("capSecs").value), kind: $("capKind").value, sound: $("capSound").checked });
-    if (!r.ok) toast(r.error || "녹화하지 못했습니다."); else window.Moa.refresh();
+    if (rec?.saving || cap.counting) return;
+    if (rec?.running) { await api("/api/record/stop", {}); return window.Moa.refresh(); }
+    $("capRecErr").hidden = true;
+    const hk = (window.Moa.state.status?.hotkeys || []).find((h) => h.includes("녹화 멈춤"))?.split(" ")[0];
+    cap.counting = true;
+    const go = await countdown("곧 화면 전체를 녹화해요", `이 창은 잠깐 숨었다가 ${secsText()} 뒤 녹화가 끝나면 다시 나타납니다.${hk ? ` 먼저 끝내려면 ${hk}` : ""}`);
+    cap.counting = false;
+    if (!go) return;
+    const r = await api("/api/record/start", { seconds: Number($("capSecs").value), kind: $("capKind").value, sound: $("capSound").checked });
+    if (!r.ok) { $("capRecErr").textContent = r.error || "녹화하지 못했습니다."; $("capRecErr").hidden = false; return; }
+    cap.waitRec = true; window.Moa.refresh();
   });
+  const syncRecOpts = () => { $("capSoundRow").hidden = $("capKind").value !== "mp4"; };
+  $("capKind").addEventListener("change", syncRecOpts); syncRecOpts();
   hooks.status.push((s) => {
     const rec = s.capture.rec;
-    $("capRec").classList.toggle("live", rec.running);
-    $("capRecLabel").textContent = rec.running ? "녹화 멈추기" : rec.saving ? "저장하는 중…" : "화면 녹화";
-    $("capRecSub").textContent = rec.running ? `${Math.ceil(rec.left)}초 남음` : "GIF 또는 동영상(MP4)";
+    $("recCard").classList.toggle("live", rec.running); $("recCard").classList.toggle("saving", rec.saving);
+    $("capRecLabel").textContent = rec.running ? `멈추기 · ${Math.ceil(rec.left)}초 남음` : rec.saving ? "저장하는 중…" : "녹화 시작";
+    $("capRec").disabled = rec.saving;
+    ["capKind", "capSecs", "capSound"].forEach((id) => ($(id).disabled = rec.running || rec.saving));
+    const hkStop = s.hotkeys.find((h) => h.includes("녹화 멈춤"))?.split(" ")[0];
+    $("capRecSub").textContent = rec.running ? "녹화하고 있어요. 끝나면 결과가 바로 열립니다." : rec.saving ? "녹화를 파일로 만들고 있어요. 길게 찍었으면 조금 걸립니다."
+      : `누르면 3초 뒤 화면 전체를 녹화합니다. 녹화하는 동안 이 창은 숨어요.${hkStop ? ` 멈추기: ${hkStop}` : ""}`;
+    document.querySelectorAll("kbd[data-hk]").forEach((k) => { const h = s.hotkeys.find((x) => x.includes(k.dataset.hk)); k.hidden = !h; k.textContent = h ? h.split(" ")[0] : ""; });
     const win = s.platform === "win32";
     $("capWindow").hidden = !win; $("capScroll").hidden = !(win && s.window); $("edOcr").hidden = !win || !cap.cur || isGif(cap.cur);
     $("capKind").querySelector("[value=mp4]").disabled = !win;
-    if (rec.error && rec.error !== cap.recErr) toast(rec.error);
+    if (rec.error && rec.error !== cap.recErr) { $("capRecErr").textContent = rec.error; $("capRecErr").hidden = false; toast(rec.error); }
     cap.recErr = rec.error;
-    $("capHotkeys").hidden = !s.hotkeys.length;
-    $("capHotkeys").textContent = s.hotkeys.length ? `단축키: ${s.hotkeys.join(" · ")}` : "";
+    if (cap.waitRec && cap.wasBusy && !rec.running && !rec.saving) { cap.waitRec = false; cap.openNewRec = true; window.Moa.show("capture"); }
+    cap.wasBusy = rec.running || rec.saving;
+    const hkQuick = s.hotkeys.find((h) => h.includes("빠른 찾기"));
+    $("capHotkeys").hidden = !hkQuick;
+    $("capHotkeys").textContent = "단축키는 ‘설정’에서 바꿀 수 있어요.";
     if (s.capture.version !== cap.version && !$("view-capture").hidden && $("capEdit").hidden) loadCaptures();
     else if (s.capture.version !== cap.version && cap.waitNew) { window.Moa.show("capture"); }
   });
@@ -86,6 +122,7 @@
 
   async function openEditor(it, tool) {
     cap.cur = it; ed.undo = []; ed.dirty = false; ed.tool = tool || "rect";
+    $("edName").value = it.name.replace(/\.[^.]+$/, "");
     $("capHome").hidden = true; $("capEdit").hidden = false;
     const gif = isGif(it);
     $("edWrap").hidden = gif; $("edGif").hidden = !gif || isVideo(it); $("edVideo").hidden = !isVideo(it); $("ocrBox").hidden = true;
@@ -107,6 +144,18 @@
     loadCaptures();
   }
   $("edBack").addEventListener("click", () => closeEditor(false));
+  async function renameCur() {
+    const inp = $("edName"), cur = cap.cur;
+    if (!cur) return;
+    const want = inp.value.trim(), now = cur.name.replace(/\.[^.]+$/, "");
+    if (!want || want === now) { inp.value = now; return; }
+    const r = await api("/api/file/rename", { path: cur.path, name: want });
+    if (!r.ok) { toast(r.error || "이름을 바꾸지 못했습니다."); inp.value = now; return; }
+    if (cap.cur === cur) { cap.cur = r.item; inp.value = r.item.name.replace(/\.[^.]+$/, ""); }
+    toast("이름을 바꿨어요.");
+  }
+  $("edName").addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") { e.preventDefault(); $("edName").blur(); } if (e.key === "Escape") { $("edName").value = cap.cur ? cap.cur.name.replace(/\.[^.]+$/, "") : ""; $("edName").blur(); } });
+  $("edName").addEventListener("change", renameCur);
 
   const scale = () => Math.max(1, cv.width / 1200);
   const lw = () => Number($("edSize").value) * scale();
@@ -198,7 +247,7 @@
   $("edText").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); commitText(); } if (e.key === "Escape") { e.stopPropagation(); $("edText").hidden = true; ed.textAt = null; } });
   $("edText").addEventListener("blur", commitText);
   document.addEventListener("keydown", (e) => {
-    if ($("capEdit").hidden || $("view-capture").hidden || e.target === $("edText")) return;
+    if ($("capEdit").hidden || $("view-capture").hidden || e.target === $("edText") || e.target === $("edName")) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
     if (e.key === "Escape") closeEditor(false);
@@ -250,10 +299,16 @@
   const extOf = (n) => (n.includes(".") ? n.split(".").pop().toLowerCase() : "");
   function jobPanel(root, ops) {
     const st = { op: ops[0], files: [], running: false };
-    root.innerHTML = `<div class="job-tabs" role="tablist"></div>
+    const ico = (o) => `<span class="op-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${o.icon}"/></svg></span>`;
+    root.innerHTML = `<div class="job-pick">
+        <h3 class="sec">무엇을 할까요?</h3>
+        <div class="op-grid" role="list">${ops.map((o) => `<button type="button" class="op-tile" role="listitem" data-op="${o.id}">${ico(o)}<strong>${o.label}</strong><span>${o.tip}</span></button>`).join("")}</div>
+      </div>
+      <div class="job-work" hidden>
+      <div class="job-head"><button type="button" class="btn" data-back>← 다른 작업</button><span class="job-title"></span></div>
       <div class="card job-body">
         <p class="job-desc"></p>
-        <div class="drop" tabindex="0"><strong>여기에 파일을 끌어다 놓으세요</strong><span class="drop-sub"></span>
+        <div class="drop" tabindex="0"><span class="drop-ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M4 15v4h16v-4"/></svg></span><strong>여기에 파일을 끌어다 놓으세요</strong><span class="drop-sub"></span>
           <div class="drop-btns"><button type="button" class="btn" data-pick="files">파일 고르기</button><button type="button" class="btn" data-pick="folder" hidden>폴더 고르기</button></div>
           <input type="file" multiple hidden data-in="files"><input type="file" webkitdirectory hidden data-in="folder"></div>
         <ul class="job-files" data-testid="job-files"></ul>
@@ -261,14 +316,17 @@
         <div class="job-run"><button type="button" class="btn primary big" data-run data-testid="job-run"></button><button type="button" class="btn" data-clear>비우기</button><span class="muted job-state"></span></div>
         <p class="error" hidden></p>
       </div>
-      <div class="card job-result" hidden data-testid="job-result"></div>`;
+      <div class="card job-result" hidden data-testid="job-result"></div>
+      </div>`;
     const q = (sel) => root.querySelector(sel);
-    q(".job-tabs").innerHTML = ops.map((o) => `<button type="button" class="tab" role="tab" data-op="${o.id}">${o.label}</button>`).join("");
     const err = (m) => { q(".error").hidden = !m; q(".error").textContent = m || ""; };
 
     function render() {
-      root.querySelectorAll(".tab").forEach((b) => { b.classList.toggle("on", b.dataset.op === st.op.id); b.setAttribute("aria-selected", b.dataset.op === st.op.id); });
+      q(".job-title").innerHTML = `${ico(st.op)}<strong>${st.op.label}</strong>`;
       q(".job-desc").textContent = st.op.desc;
+      q("[data-run]").title = st.files.length ? "" : "먼저 파일을 넣어 주세요";
+      const nameIn = q(".job-opts [name=name]");
+      if (nameIn) { const multi = st.op.perFile && st.files.length > 1; nameIn.disabled = multi; nameIn.placeholder = multi ? "파일이 여러 개면 알아서 정해요" : "비워 두면 알아서 정해요"; }
       q(".drop-sub").textContent = st.op.accept ? `${st.op.accept.map((x) => x.toUpperCase()).join(", ")} 파일` : "어떤 파일이든";
       q("[data-pick=folder]").hidden = !st.op.folder;
       q("[data-in=files]").accept = st.op.accept ? st.op.accept.map((x) => "." + x).join(",") : "";
@@ -291,7 +349,7 @@
     }
     function setOp(id) {
       st.op = ops.find((o) => o.id === id) || ops[0];
-      q(".job-opts").innerHTML = st.op.opts || "";
+      q(".job-opts").innerHTML = (st.op.opts || "") + `<label class="opt-name">저장할 이름<input name="name" autocomplete="off" spellcheck="false"></label>`;
       const before = st.files.length;
       if (st.op.accept) st.files = st.files.filter((f) => st.op.accept.includes(extOf(f.file.name)));
       if (st.files.length < before) toast("이 작업에 맞지 않는 파일은 뺐어요.");
@@ -306,7 +364,9 @@
       if (skipped) toast(`${st.op.accept.map((x) => x.toUpperCase()).join("·")} 파일만 넣을 수 있어요. ${skipped}개는 뺐어요.`);
       err(""); q(".job-result").hidden = true; render();
     }
-    q(".job-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-op]"); if (b && !st.running) setOp(b.dataset.op); });
+    const step = (work) => { q(".job-pick").hidden = work; q(".job-work").hidden = !work; };
+    q(".op-grid").addEventListener("click", (e) => { const b = e.target.closest("[data-op]"); if (b) { q(".job-result").hidden = true; setOp(b.dataset.op); step(true); } });
+    q("[data-back]").addEventListener("click", () => { if (!st.running) step(false); });
     root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => q(`[data-in=${b.dataset.pick}]`).click()));
     root.querySelectorAll("[data-in]").forEach((inp) => inp.addEventListener("change", () => {
       add(Array.from(inp.files).map((f) => ({ file: f, rel: f.webkitRelativePath || f.name }))); inp.value = "";
@@ -358,8 +418,26 @@
       const ul = box.querySelector("ul");
       r.outputs.slice(0, 30).forEach((o) => {
         const li = document.createElement("li");
-        li.innerHTML = `<span class="jf-name">${o.dir ? "📁 " : ""}${esc(o.name)}</span>${o.dir ? "" : `<span class="muted">${fmtSize(o.size)}</span>`}<button type="button" class="btn small primary" data-a="open">열기</button><button type="button" class="btn small" data-a="reveal">폴더에서 보기</button>`;
-        li.addEventListener("click", (e) => { const a = e.target.closest("[data-a]")?.dataset.a; if (a) openFile(o.path, a === "reveal"); });
+        li.innerHTML = `<span class="jf-name">${o.dir ? "📁 " : ""}${esc(o.name)}</span>${o.dir ? "" : `<span class="muted">${fmtSize(o.size)}</span>`}<button type="button" class="btn small primary" data-a="open">열기</button><button type="button" class="btn small" data-a="rename">이름 바꾸기</button><button type="button" class="btn small" data-a="reveal">폴더에서 보기</button>`;
+        li.addEventListener("click", async (e) => {
+          const a = e.target.closest("[data-a]")?.dataset.a;
+          if (!a) return;
+          if (a !== "rename") return openFile(o.path, a === "reveal");
+          const nameEl = li.querySelector(".jf-name");
+          const inp = document.createElement("input"); inp.className = "rename-in"; inp.value = o.dir ? o.name : o.name.replace(/\.[^.]+$/, "");
+          nameEl.replaceChildren(inp); inp.focus(); inp.select();
+          let done = false;
+          const finish = async (apply) => {
+            if (done) return; done = true;
+            if (apply && inp.value.trim()) {
+              const rr = await api("/api/file/rename", { path: o.path, name: inp.value.trim() });
+              if (rr.ok) { o.path = rr.item.path; o.name = rr.item.name; toast("이름을 바꿨어요."); } else toast(rr.error || "이름을 바꾸지 못했습니다.");
+            }
+            nameEl.textContent = (o.dir ? "📁 " : "") + o.name;
+          };
+          inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") finish(true); if (ev.key === "Escape") finish(false); });
+          inp.addEventListener("blur", () => finish(true));
+        });
         ul.appendChild(li);
       });
       if (r.count > 30) { const li = document.createElement("li"); li.className = "muted"; li.textContent = `… 그 밖에 ${r.count - 30}개`; ul.appendChild(li); }
@@ -370,21 +448,21 @@
 
   const pagesOpt = (label, hint) => `<label>${label}<input name="pages" placeholder="예: 1-3, 5, 8-" autocomplete="off"></label><span class="muted">${hint}</span>`;
   jobPanel($("pdfJob"), [
-    { id: "pdf.merge", label: "합치기", run: "하나로 합치기", accept: PDF_EXT, order: true, desc: "여러 PDF를 위에서부터 순서대로 하나로 붙입니다. 화살표로 순서를 바꿀 수 있어요." },
-    { id: "pdf.extract", label: "쪽 뽑기", run: "뽑아서 저장", accept: PDF_EXT, desc: "필요한 쪽만 골라 새 PDF로 만듭니다.", opts: pagesOpt("뽑을 쪽", "‘8-’은 8쪽부터 끝까지") },
-    { id: "pdf.split", label: "나누기", run: "나누기", accept: PDF_EXT, desc: "정한 쪽 수마다 잘라 여러 PDF로 나눕니다.", opts: `<label>몇 쪽씩<input name="every" type="number" min="1" value="1"></label>` },
-    { id: "pdf.rotate", label: "돌리기", run: "돌려서 저장", accept: PDF_EXT, desc: "누워 있는 쪽을 바로 세웁니다.", opts: `<label>방향<select name="degrees"><option value="90">오른쪽으로 90도</option><option value="270">왼쪽으로 90도</option><option value="180">거꾸로(180도)</option></select></label>${pagesOpt("돌릴 쪽", "비워 두면 모든 쪽")}` },
-    { id: "pdf.delete", label: "쪽 지우기", run: "지우고 저장", accept: PDF_EXT, desc: "필요 없는 쪽을 빼고 새 PDF로 만듭니다. 원본은 그대로 둡니다.", opts: pagesOpt("지울 쪽", "예: 2, 5-7") },
-    { id: "pdf.compress", label: "용량 줄이기", run: "줄여서 저장", accept: PDF_EXT, desc: "안에 든 사진을 줄여 파일을 가볍게 만듭니다. 글자는 그대로예요. 사진이 없는 문서는 거의 줄지 않습니다.", opts: `<label>사진 품질<select name="quality"><option value="75">좋게 (조금 줄임)</option><option value="60" selected>보통</option><option value="40">작게 (많이 줄임)</option></select></label>` },
-    { id: "pdf.lock", label: "암호 걸기", run: "암호 걸어 저장", accept: PDF_EXT, desc: "열 때 암호를 물어보는 PDF로 만듭니다. 암호를 잊으면 되찾을 방법이 없어요.", opts: `<label>암호<input name="password" type="password" placeholder="4글자 이상" autocomplete="new-password"></label>` },
-    { id: "pdf.unlock", label: "암호 풀기", run: "암호 없이 저장", accept: PDF_EXT, desc: "암호를 아는 PDF를, 암호 없이 열리는 PDF로 다시 저장합니다.", opts: `<label>지금 암호<input name="password" type="password" autocomplete="off"></label>` },
-    { id: "pdf.images", label: "그림으로", run: "그림으로 저장", accept: PDF_EXT, desc: "쪽마다 그림 파일 한 장으로 저장합니다.", opts: `<label>형식<select name="format"><option value="png">PNG (선명)</option><option value="jpg">JPG (작은 용량)</option></select></label><label>선명도<select name="dpi"><option value="100">화면용</option><option value="150" selected>보통</option><option value="300">인쇄용</option></select></label>` },
-    { id: "pdf.fromimages", label: "그림 → PDF", run: "PDF로 만들기", accept: IMG_EXT, order: true, desc: "그림 여러 장을 위에서부터 순서대로 PDF 한 개로 묶습니다." },
-    { id: "pdf.text", label: "글자 뽑기", run: "글자만 저장", accept: PDF_EXT, desc: "PDF 안의 글자만 텍스트 파일(.txt)로 저장합니다. 스캔한 PDF는 글자가 없어 안 됩니다." },
+    { id: "pdf.merge", icon: "M4 4h6v7H4zM14 4h6v7h-6zM7 11v3h10v-3M12 14v2M7 16h10v4H7z", tip: "여러 PDF를 하나로", label: "합치기", run: "하나로 합치기", accept: PDF_EXT, order: true, desc: "여러 PDF를 위에서부터 순서대로 하나로 붙입니다. 화살표로 순서를 바꿀 수 있어요." },
+    { id: "pdf.extract", icon: "M6 3h8l4 4v14H6zM14 3v4h4M9 14h6M13 11.5l2.5 2.5-2.5 2.5", tip: "필요한 쪽만 새 PDF로", perFile: true, label: "쪽 뽑기", run: "뽑아서 저장", accept: PDF_EXT, desc: "필요한 쪽만 골라 새 PDF로 만듭니다.", opts: pagesOpt("뽑을 쪽", "‘8-’은 8쪽부터 끝까지") },
+    { id: "pdf.split", icon: "M4 4h6v16H4zM14 4h6v16h-6zM12 3v2M12 8v2M12 13v2M12 18v3", tip: "여러 PDF로 쪼개기", perFile: true, label: "나누기", run: "나누기", accept: PDF_EXT, desc: "정한 쪽 수마다 잘라 여러 PDF로 나눕니다.", opts: `<label>몇 쪽씩<input name="every" type="number" min="1" value="1"></label>` },
+    { id: "pdf.rotate", icon: "M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5", tip: "누운 쪽 바로 세우기", perFile: true, label: "돌리기", run: "돌려서 저장", accept: PDF_EXT, desc: "누워 있는 쪽을 바로 세웁니다.", opts: `<label>방향<select name="degrees"><option value="90">오른쪽으로 90도</option><option value="270">왼쪽으로 90도</option><option value="180">거꾸로(180도)</option></select></label>${pagesOpt("돌릴 쪽", "비워 두면 모든 쪽")}` },
+    { id: "pdf.delete", icon: "M6 3h8l4 4v14H6zM14 3v4h4M9.5 12l5 5M14.5 12l-5 5", tip: "필요 없는 쪽 빼기", perFile: true, label: "쪽 지우기", run: "지우고 저장", accept: PDF_EXT, desc: "필요 없는 쪽을 빼고 새 PDF로 만듭니다. 원본은 그대로 둡니다.", opts: pagesOpt("지울 쪽", "예: 2, 5-7") },
+    { id: "pdf.compress", icon: "M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16", tip: "파일을 가볍게", perFile: true, label: "용량 줄이기", run: "줄여서 저장", accept: PDF_EXT, desc: "안에 든 사진을 줄여 파일을 가볍게 만듭니다. 글자는 그대로예요. 사진이 없는 문서는 거의 줄지 않습니다.", opts: `<label>사진 품질<select name="quality"><option value="75">좋게 (조금 줄임)</option><option value="60" selected>보통</option><option value="40">작게 (많이 줄임)</option></select></label>` },
+    { id: "pdf.lock", icon: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3M12 14.5v2", tip: "열 때 암호 묻기", perFile: true, label: "암호 걸기", run: "암호 걸어 저장", accept: PDF_EXT, desc: "열 때 암호를 물어보는 PDF로 만듭니다. 암호를 잊으면 되찾을 방법이 없어요.", opts: `<label>암호<input name="password" type="password" placeholder="4글자 이상" autocomplete="new-password"></label>` },
+    { id: "pdf.unlock", icon: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 6.7-1.4M12 14.5v2", tip: "암호 없이 열리게", perFile: true, label: "암호 풀기", run: "암호 없이 저장", accept: PDF_EXT, desc: "암호를 아는 PDF를, 암호 없이 열리는 PDF로 다시 저장합니다.", opts: `<label>지금 암호<input name="password" type="password" autocomplete="off"></label>` },
+    { id: "pdf.images", icon: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M8.5 9h.01", tip: "PDF를 그림 파일로", perFile: true, label: "그림으로", run: "그림으로 저장", accept: PDF_EXT, desc: "쪽마다 그림 파일 한 장으로 저장합니다.", opts: `<label>형식<select name="format"><option value="png">PNG (선명)</option><option value="jpg">JPG (작은 용량)</option></select></label><label>선명도<select name="dpi"><option value="100">화면용</option><option value="150" selected>보통</option><option value="300">인쇄용</option></select></label>` },
+    { id: "pdf.fromimages", icon: "M8 4h12v11H8zM4 8v12h13M8 12l4-4 4 4 2-2 2 2", tip: "그림 여러 장을 PDF로", label: "그림 → PDF", run: "PDF로 만들기", accept: IMG_EXT, order: true, desc: "그림 여러 장을 위에서부터 순서대로 PDF 한 개로 묶습니다." },
+    { id: "pdf.text", icon: "M5 5h14M12 5v14M9 19h6", tip: "글자만 텍스트로", perFile: true, label: "글자 뽑기", run: "글자만 저장", accept: PDF_EXT, desc: "PDF 안의 글자만 텍스트 파일(.txt)로 저장합니다. 스캔한 PDF는 글자가 없어 안 됩니다." },
   ]);
   jobPanel($("zipJob"), [
-    { id: "zip.make", label: "압축하기", run: "ZIP으로 묶기", folder: true, desc: "파일이나 폴더를 압축 파일 하나로 묶습니다. 암호를 걸려면 형식을 7z로 골라 주세요.", opts: `<label>이름<input name="name" placeholder="비워 두면 알아서 정해요" autocomplete="off"></label><label>형식<select name="format"><option value="zip">ZIP</option><option value="7z">7z</option></select></label><label>암호<input name="password" type="password" placeholder="7z일 때만" autocomplete="new-password"></label>` },
-    { id: "zip.extract", label: "풀기", run: "압축 풀기", accept: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "iso", "cab", "lzh", "arj"], desc: "ZIP·7z·RAR·TAR·ISO 파일을 같은 이름의 폴더로 풉니다. (알집 ALZ·EGG는 풀지 못합니다.)", opts: `<label>암호<input name="password" type="password" placeholder="암호가 있을 때만" autocomplete="off"></label>` },
+    { id: "zip.make", icon: "M4 8h16v12H4zM3 4h18v4H3zM10 12h4", tip: "파일·폴더를 하나로 묶기", label: "압축하기", run: "ZIP으로 묶기", folder: true, desc: "파일이나 폴더를 압축 파일 하나로 묶습니다. 암호를 걸려면 형식을 7z로 골라 주세요.", opts: `<label>형식<select name="format"><option value="zip">ZIP</option><option value="7z">7z</option></select></label><label>암호<input name="password" type="password" placeholder="7z일 때만" autocomplete="new-password"></label>` },
+    { id: "zip.extract", icon: "M4 12v8h16v-8M12 15V4M8 8l4-4 4 4", tip: "ZIP·7z·RAR 풀기", perFile: true, label: "풀기", run: "압축 풀기", accept: ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "iso", "cab", "lzh", "arj"], desc: "ZIP·7z·RAR·TAR·ISO 파일을 같은 이름의 폴더로 풉니다. (알집 ALZ·EGG는 풀지 못합니다.)", opts: `<label>암호<input name="password" type="password" placeholder="암호가 있을 때만" autocomplete="off"></label>` },
   ]);
 
   // ═════════════ 동영상 받기
