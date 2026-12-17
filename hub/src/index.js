@@ -8,7 +8,8 @@ import SITE from "./site.js";
 
 const STT_MODEL = "@cf/openai/whisper-large-v3-turbo";
 const FREE_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";  // DeepSeek 키가 없을 때 쓰는 무료 AI(하루 한도 안)
-const OCR_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";   // 사진 속 글자 읽기(한국어 잘 읽음)
+const OCR_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+const TOOL_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";   // PC 의 AI에게 묻기처럼 도구(문서 찾기)를 쓰는 대화   // 사진 속 글자 읽기(한국어 잘 읽음)
 const ORIGINS = ["https://monolisa2.github.io"];
 const AUDIO_PART = 1_500_000;          // D1 한 줄에 들어가는 크기 아래로 나눠 담는다
 const AUDIO_KEEP_DAYS = 60;            // 허브의 녹음은 이 기간 뒤 지운다(글은 남김)
@@ -85,17 +86,57 @@ async function deepseekKey(env) {
   return s ? unseal(env, s) : null;
 }
 // DeepSeek 키가 없으면 Cloudflare 의 무료 AI 로 한다(키 입력 없이 바로 쓰게)
-async function free(env, messages, max = 4096) {
-  try {
-    const r = await env.AI.run(FREE_MODEL, { messages, max_tokens: Math.min(max, 8192) });
-    const t = String(r?.response ?? r?.choices?.[0]?.message?.content ?? "").trim();
-    if (!t) throw new Fail(502, "AI가 답을 주지 않았습니다.");
-    return t;
-  } catch (e) {
-    if (e instanceof Fail) throw e;
-    if (/4006|daily free allocation|neurons/i.test(String(e?.message || e))) throw new Fail(429, "오늘 허브의 무료 AI 한도를 다 썼습니다. 내일 다시 하거나 설정에서 DeepSeek 키를 넣어 주세요.");
+async function runFree(env, model, input) {
+  try { return await env.AI.run(model, input); }
+  catch (e) {
+    const m = String(e?.message || e);
+    console.warn("free ai", model, m.slice(0, 300));
+    if (/4006|daily free allocation|neurons/i.test(m)) throw new Fail(429, "오늘 허브의 무료 AI 한도를 다 썼습니다. 내일 다시 하거나 설정에서 DeepSeek 키를 넣어 주세요.");
     throw new Fail(502, "무료 AI 서비스가 오류를 돌려줬습니다.");
   }
+}
+async function free(env, messages, max = 4096) {
+  const r = await runFree(env, FREE_MODEL, { messages, max_tokens: Math.min(max, 8192) });
+  const t = String(r?.response ?? r?.choices?.[0]?.message?.content ?? "").trim();
+  if (!t) throw new Fail(502, "AI가 답을 주지 않았습니다.");
+  return t;
+}
+// OpenAI 꼴 요청(도구 포함)을 무료 AI 로 처리하고 OpenAI 꼴로 돌려준다
+async function freeCompletion(env, b) {
+  const tools = Array.isArray(b.tools) && b.tools.length ? b.tools : null;
+  const messages = (Array.isArray(b.messages) ? b.messages : []).map((m) => {
+    const o = { role: ["system", "assistant", "tool"].includes(m.role) ? m.role : "user", content: typeof m.content === "string" ? m.content : m.content == null ? "" : JSON.stringify(m.content) };
+    if (Array.isArray(m.tool_calls) && m.tool_calls.length) o.tool_calls = m.tool_calls;
+    if (m.tool_call_id) o.tool_call_id = String(m.tool_call_id);
+    return o;
+  });
+  const model = tools ? TOOL_MODEL : FREE_MODEL;
+  if (tools) {                                   // 무료 AI 는 되묻는 일이 많다: 바로 도구를 쓰게 한다
+    const tip = "도구를 쓸 때 사용자에게 되묻지 말고 바로 부릅니다. 선택 항목(종류·기간 등)은 사용자가 말하지 않았으면 비워 둡니다.";
+    const sys = messages.find((m) => m.role === "system"); if (sys) sys.content += "\n" + tip; else messages.unshift({ role: "system", content: tip });
+  }
+  const input = { messages, max_tokens: Math.min(+b.max_tokens || 4096, 8192), ...(tools ? { tools } : {}) };
+  const last = messages[messages.length - 1];          // 질문을 막 받았으면 먼저 찾게 한다(인사·고마움 말은 빼고)
+  if (tools && last?.role === "user" && !/^(안녕|하이|ㅎㅇ|hi|hello|고마|감사|반가|수고|사용법|도움말|너는|넌 누구|뭐 할 수)/i.test(String(last.content || "").trim())) input.tool_choice = "required";
+  let r = await runFree(env, model, input);
+  if (String(r?.choices?.[0]?.message?.content ?? r?.response ?? "").includes("\ufffd")) r = await runFree(env, model, input);   // 한글이 깨져 나오면 한 번 더
+  let msg = r?.choices?.[0]?.message, finish = r?.choices?.[0]?.finish_reason;
+  if (!msg) {                                    // 예전 꼴 {response, tool_calls:[{name, arguments}]}
+    const calls = (r?.tool_calls || []).map((c, i) => ({ id: `call${Date.now().toString(36)}${i}`, type: "function", function: { name: c.name, arguments: typeof c.arguments === "string" ? c.arguments : JSON.stringify(c.arguments || {}) } }));
+    msg = { content: r?.response ?? "", tool_calls: calls };
+    finish = calls.length ? "tool_calls" : "stop";
+  }
+  let calls = Array.isArray(msg.tool_calls) && msg.tool_calls.length ? msg.tool_calls : undefined;
+  if (!calls && tools) {                         // 도구 부르기를 글로 적어 버린 경우: search_documents(query="…") → 진짜 부르기로
+    const names = new Set(tools.map((t) => t?.function?.name || t?.name).filter(Boolean));
+    const m = /^\s*\[?\s*([a-z_]+)\s*\(([\s\S]*?)\)\s*\]?\s*$/.exec(String(msg.content || "").split("\n").pop());
+    if (m && names.has(m[1])) {
+      const args = {}; for (const a of m[2].matchAll(/(\w+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(-?\d+))/g)) args[a[1]] = a[4] != null ? +a[4] : (a[2] ?? a[3]);
+      if (Object.keys(args).length) { calls = [{ id: Math.random().toString(36).slice(2, 11).padEnd(9, "x"), type: "function", function: { name: m[1], arguments: JSON.stringify(args) } }]; msg.content = ""; finish = "tool_calls"; }
+    }
+  }
+  if (!calls && !String(msg.content || "").trim()) throw new Fail(502, "AI가 답을 주지 않았습니다.");
+  return { id: r?.id || "moa-free", object: "chat.completion", model, choices: [{ index: 0, message: { role: "assistant", content: msg.content ?? "", ...(calls ? { tool_calls: calls } : {}) }, finish_reason: finish || (calls ? "tool_calls" : "stop") }] };
 }
 async function chat(env, system, user, max = 4096) {
   const key = await deepseekKey(env);
@@ -210,14 +251,14 @@ async function route(req, env, url) {
   if (p === "/v1/chat/completions" && M === "POST") {
     const b = await req.json();
     if (!b.model || b.model === "hub") b.model = "deepseek-chat";
+    if (Array.isArray(b.messages)) {          // AI 는 오늘 날짜를 모른다: 나이·남은 기간 계산이 맞게 알려 준다
+      const today = `오늘은 ${day(Date.now())}입니다(한국 시각).`, sys = b.messages.find((m) => m.role === "system" && typeof m.content === "string");
+      if (sys) sys.content += "\n" + today; else b.messages.unshift({ role: "system", content: today });
+    }
     const key = await deepseekKey(env);
     const r = key ? await deepseek(env, key, b) : null;
     if (r) return new Response(r.body, { status: r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" } });
-    {                                 // 키가 없거나 DeepSeek 가 안 되면 무료 AI 의 답을 OpenAI 꼴로 돌려준다
-      const msgs = (Array.isArray(b.messages) ? b.messages : []).map((m) => ({ role: m.role === "system" || m.role === "assistant" ? m.role : "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }));
-      const t = await free(env, msgs, +b.max_tokens || 4096);
-      return J({ id: "moa-free", object: "chat.completion", model: FREE_MODEL, choices: [{ index: 0, message: { role: "assistant", content: t }, finish_reason: "stop" }] });
-    }
+    return J(await freeCompletion(env, b));      // 키가 없거나 DeepSeek 가 안 되면 무료 AI
   }
 
   // 메모 맞추기: 바뀐 것 받기 / 올리기(나중에 고친 쪽이 이긴다)
