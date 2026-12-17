@@ -89,9 +89,10 @@
       <p class="muted" id="lgInfo">비밀번호를 넣으면 녹음이 PC와 자동으로 맞춰지고, 받아쓰기·회의록도 바로 됩니다.</p>
       <input class="field" id="lgPass" type="password" autocomplete="current-password" placeholder="비밀번호" data-testid="lg-pass">
       <div id="lgFirst" hidden>
-        <p class="muted">처음 한 번만: 받은 설정 코드와 DeepSeek 키를 넣고, 위에는 앞으로 쓸 새 비밀번호(8자 이상)를 넣으세요.</p>
+        <p class="muted">처음 한 번만: 받은 설정 코드를 넣고, 위에는 앞으로 쓸 새 비밀번호(8자 이상)를 넣으세요.
+DeepSeek 키는 없어도 됩니다(무료 AI로 요약·회의록을 만들어요).</p>
         <input class="field" id="lgCode" autocomplete="off" placeholder="설정 코드" data-testid="lg-code">
-        <input class="field" id="lgKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (sk-…)" data-testid="lg-key">
+        <input class="field" id="lgKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (없으면 비워 두세요)" data-testid="lg-key">
       </div>
       <button class="btn primary wide" id="lgGo" data-testid="lg-go">시작하기</button>
       <p class="error" id="lgErr" hidden data-testid="lg-err"></p>
@@ -165,10 +166,11 @@
         <input class="field" id="hubUrl" inputmode="url" autocomplete="off" placeholder="https://moa-hub.○○.workers.dev" data-testid="hub-url">
         <input class="field" id="hubPass" type="password" autocomplete="current-password" placeholder="허브 비밀번호" data-testid="hub-pass">
         <div id="hubFirst" hidden>
-          <p class="muted">처음 한 번만: 받은 설정 코드와 새 비밀번호(8자 이상), DeepSeek 키를 넣으세요.
+          <p class="muted">처음 한 번만: 받은 설정 코드와 새 비밀번호(8자 이상)를 넣으세요.
+DeepSeek 키는 없어도 됩니다.
 키는 허브에만 암호로 잠가 둡니다.</p>
           <input class="field" id="hubCode" autocomplete="off" placeholder="설정 코드" data-testid="hub-code">
-          <input class="field" id="hubKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (sk-…)" data-testid="hub-key">
+          <input class="field" id="hubKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (없으면 비워 두세요)" data-testid="hub-key">
         </div>
         <div class="row"><button class="btn primary" id="hubGo" data-testid="hub-go">연결</button></div>
       </div>
@@ -682,7 +684,7 @@
     $("hubState").textContent = "연결하는 중…";
     try {
       const r = await connectHub(hubUrl(), $("hubPass").value, $("hubCode").value.trim(), $("hubKey").value.trim());
-      if (r.first) { $("hubFirst").hidden = false; $("hubGo").textContent = "처음 설정하고 연결"; $("hubState").textContent = "처음 한 번 설정이 필요해요.\n설정 코드와 DeepSeek 키를 넣어 주세요."; return; }
+      if (r.first) { $("hubFirst").hidden = false; $("hubGo").textContent = "처음 설정하고 연결"; $("hubState").textContent = "처음 한 번 설정이 필요해요.\n설정 코드를 넣어 주세요."; return; }
       $("hubPass").value = $("hubCode").value = $("hubKey").value = ""; hubState(); toast("허브에 연결했어요.");
     } catch (e) { $("hubState").textContent = "✕ " + e.message; }
   });
@@ -690,7 +692,7 @@
     $("lgErr").hidden = true; $("lgGo").disabled = true; $("lgGo").textContent = "들어가는 중…";
     try {
       const r = await connectHub(location.origin, $("lgPass").value, $("lgCode").value.trim(), $("lgKey").value.trim());
-      if (r.first) { $("lgFirst").hidden = false; $("lgErr").hidden = false; $("lgErr").textContent = "처음 한 번 설정이 필요해요.\n설정 코드와 DeepSeek 키를 넣어 주세요."; }
+      if (r.first) { $("lgFirst").hidden = false; $("lgErr").hidden = false; $("lgErr").textContent = "처음 한 번 설정이 필요해요.\n설정 코드를 넣어 주세요."; }
       else { $("lgPass").value = $("lgCode").value = $("lgKey").value = ""; await list(); view("vHome"); toast("로그인했어요.\n이제 녹음해 보세요."); }
     } catch (e) { $("lgErr").hidden = false; $("lgErr").textContent = e.message; }
     $("lgGo").disabled = false; $("lgGo").textContent = "시작하기";

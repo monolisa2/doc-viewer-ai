@@ -7,6 +7,7 @@
 import SITE from "./site.js";
 
 const STT_MODEL = "@cf/openai/whisper-large-v3-turbo";
+const FREE_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";  // DeepSeek 키가 없을 때 쓰는 무료 AI(하루 한도 안)
 const OCR_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";   // 사진 속 글자 읽기(한국어 잘 읽음)
 const ORIGINS = ["https://monolisa2.github.io"];
 const AUDIO_PART = 1_500_000;          // D1 한 줄에 들어가는 크기 아래로 나눠 담는다
@@ -81,12 +82,26 @@ const failed = (env, f) => meta.set(env, "fails", JSON.stringify({ n: Date.now()
 // ───────── AI (DeepSeek, OpenAI 호환)
 async function deepseekKey(env) {
   const s = await meta.get(env, "key.deepseek");
-  if (!s) throw new Fail(400, "허브에 DeepSeek 키가 없습니다. 설정에서 넣어 주세요.");
-  return unseal(env, s);
+  return s ? unseal(env, s) : null;
+}
+// DeepSeek 키가 없으면 Cloudflare 의 무료 AI 로 한다(키 입력 없이 바로 쓰게)
+async function free(env, messages, max = 4096) {
+  try {
+    const r = await env.AI.run(FREE_MODEL, { messages, max_tokens: Math.min(max, 8192) });
+    const t = String(r?.response ?? r?.choices?.[0]?.message?.content ?? "").trim();
+    if (!t) throw new Fail(502, "AI가 답을 주지 않았습니다.");
+    return t;
+  } catch (e) {
+    if (e instanceof Fail) throw e;
+    if (/4006|daily free allocation|neurons/i.test(String(e?.message || e))) throw new Fail(429, "오늘 허브의 무료 AI 한도를 다 썼습니다. 내일 다시 하거나 설정에서 DeepSeek 키를 넣어 주세요.");
+    throw new Fail(502, "무료 AI 서비스가 오류를 돌려줬습니다.");
+  }
 }
 async function chat(env, system, user, max = 4096) {
+  const key = await deepseekKey(env);
+  if (!key) return free(env, [{ role: "system", content: system }, { role: "user", content: user }], max);
   const r = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${await deepseekKey(env)}` },
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model: "deepseek-chat", stream: false, max_tokens: max, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
   });
   if (r.status === 401 || r.status === 403) throw new Fail(502, "허브의 DeepSeek 키가 맞지 않습니다. 설정에서 다시 넣어 주세요.");
@@ -191,7 +206,13 @@ async function route(req, env, url) {
   if (p === "/v1/chat/completions" && M === "POST") {
     const b = await req.json();
     if (!b.model || b.model === "hub") b.model = "deepseek-chat";
-    const r = await fetch("https://api.deepseek.com/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${await deepseekKey(env)}` }, body: JSON.stringify(b) });
+    const key = await deepseekKey(env);
+    if (!key) {                       // 키가 없으면 무료 AI 의 답을 OpenAI 꼴로 돌려준다
+      const msgs = (Array.isArray(b.messages) ? b.messages : []).map((m) => ({ role: m.role === "system" || m.role === "assistant" ? m.role : "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }));
+      const t = await free(env, msgs, +b.max_tokens || 4096);
+      return J({ id: "moa-free", object: "chat.completion", model: FREE_MODEL, choices: [{ index: 0, message: { role: "assistant", content: t }, finish_reason: "stop" }] });
+    }
+    const r = await fetch("https://api.deepseek.com/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(b) });
     return new Response(r.body, { status: r.status === 401 ? 502 : r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" } });
   }
 
