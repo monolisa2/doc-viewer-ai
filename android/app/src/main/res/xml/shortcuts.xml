@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="rec" android:enabled="true" android:icon="@drawable/sc_rec"
+        android:shortcutShortLabel="@string/sc_rec" android:shortcutLongLabel="@string/sc_rec">
+        <intent android:action="app.moa.mobile.REC" android:targetPackage="app.moa.mobile" android:targetClass="app.moa.mobile.MainActivity" />
+    </shortcut>
+</shortcuts>

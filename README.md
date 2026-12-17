@@ -659,3 +659,7 @@ docker compose up -d
 
 ## 모아 허브 (내 기기끼리 잇기)
 나만 쓰는 작은 서버(`hub/`, Cloudflare Workers)에 한 번 로그인하면 키 없이 AI를 쓰고, 전화기와 여러 PC의 메모·녹음·회의록이 자동으로 맞춰집니다. 전화기에서 녹음한 회의는 허브가 받아쓰고(Whisper) 회의록까지 만들어 PC로 보냅니다. 자세한 것은 [hub/README.md](hub/README.md).
+
+### 안드로이드 앱
+
+전화기 화면을 앱으로 감싼 것입니다. 화면이 꺼져도 녹음하고, 아이콘을 길게 눌러 바로 녹음합니다. 자세한 것은 [android/README.md](android/README.md).
