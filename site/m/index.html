@@ -660,6 +660,7 @@ DeepSeek 키는 없어도 됩니다.
     const at = +localStorage.getItem(HUB + ".at");
     $("hubState").textContent = h ? `✓ 연결됨 · ${h.url.replace(/^https:\/\//, "")}${at ? ` · ${ago(at)} 맞춤` : ""}` : "연결하면 PC 모아와 메모가 맞춰지고, 키 없이 AI를 씁니다.";
     $("autoMin").checked = autoMin();
+    if (h) api("/api/me").then((d) => { const f = d?.keys?.deepseekFail; if (!f || !hub()) return; $("hubState").textContent += f.status === 402 ? "\n⚠ DeepSeek 잔액이 없어 무료 AI로 하고 있어요." : f.status === 401 || f.status === 403 ? "\n⚠ DeepSeek 키가 맞지 않아 무료 AI로 하고 있어요.\n‘DeepSeek 키 바꾸기’로 고칠 수 있어요." : ""; }).catch(() => {});
     if (!h && !$("hubUrl").value) $("hubUrl").value = localStorage.getItem(HUB + ".url") || "";
   }
   const hubUrl = () => { let u = $("hubUrl").value.trim().replace(/\/+$/, ""); if (u && !/^https?:\/\//.test(u)) u = "https://" + u; return u; };
