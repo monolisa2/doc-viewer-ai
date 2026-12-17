@@ -664,6 +664,8 @@
     const ad = r.note.alarm ? new Date(r.note.alarm * 1000) : null;
     $("noteAlarm").value = ad ? new Date(ad.getTime() - ad.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
     $("notePin").textContent = note.pinned ? "고정 풀기" : "고정"; $("noteState").textContent = "";
+    const au = $("noteAudio"); au.pause(); au.hidden = !r.note.hub_audio;
+    if (r.note.hub_audio) au.src = `/api/hub/audio?uid=${encodeURIComponent(r.note.uid)}&k=${encodeURIComponent(TOKEN)}`; else au.removeAttribute("src");
     $("noteEdit").hidden = false; $("noteEmpty").hidden = true;
     loadNotes();
   }
@@ -725,7 +727,8 @@
       if (sp.state === "done" && sp.result?.note) { toast("받아쓰기가 끝났어요. 메모로 만들었습니다."); window.Moa.show("notes"); openNote(sp.result.note); }
       else if (sp.state === "error") toast(sp.error);
     }
-    (s.alarms || []).forEach((a) => { toast(`⏰ 알림: ${a.title}`); });
+    (s.alarms || []).forEach((a) => { toast(a.text || `⏰ 알림: ${a.title}`); });
+    if ((s.alarms || []).some((a) => a.text) && !$("view-notes").hidden) loadNotes();
   });
   $("noteTitle").addEventListener("input", touchNote);
   $("noteBody").addEventListener("input", touchNote);

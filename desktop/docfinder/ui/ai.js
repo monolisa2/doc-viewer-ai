@@ -124,11 +124,11 @@
   }
   function form(keep) {
     const c = ai.cfg, p = $("aiProvider").value, v = c.providers[p];
-    $("aiModelBox").hidden = !p; $("aiKeyBox").hidden = !v?.key; $("aiBaseBox").hidden = p !== "ollama";
+    $("aiModelBox").hidden = !p || p === "hub"; $("aiKeyBox").hidden = !v?.key || p === "hub"; $("aiBaseBox").hidden = p !== "ollama";
     if (!keep && p) { $("aiModel").value = v.saved; $("aiBase").value = c.base; $("aiKey").value = ""; }
     if (p) { $("aiModel").placeholder = v.model || "예: qwen2.5:7b"; $("aiKey").placeholder = v.hasKey ? "저장되어 있어요 (바꾸려면 새로 입력)" : "키를 붙여 넣어 주세요"; }
-    $("aiKeyClear").hidden = !(v?.key && v.hasKey);
-    $("aiNotice").hidden = !v; if (v) $("aiNotice").textContent = v.external ? `질문과 검색된 문서 조각이 ${v.external} 서버로 전송됩니다. 문서 전체나 색인은 보내지 않습니다.` : "내 PC에서 도는 모델을 씁니다. 아무것도 PC 밖으로 나가지 않아요. Ollama가 깔려 있고 켜져 있어야 합니다.";
+    $("aiKeyClear").hidden = !(v?.key && v.hasKey) || p === "hub";
+    $("aiNotice").hidden = !v; if (v && p === "hub") $("aiNotice").textContent = v.hasKey ? "모아 허브가 가진 키로 DeepSeek 를 씁니다. 질문과 검색된 문서 조각이 허브를 거쳐 DeepSeek 로 전송됩니다." : "먼저 위의 ‘모아 허브’에 연결해 주세요."; else if (v) $("aiNotice").textContent = v.external ? `질문과 검색된 문서 조각이 ${v.external} 서버로 전송됩니다. 문서 전체나 색인은 보내지 않습니다.` : "내 PC에서 도는 모델을 씁니다. 아무것도 PC 밖으로 나가지 않아요. Ollama가 깔려 있고 켜져 있어야 합니다.";
   }
   $("aiProvider").addEventListener("change", () => form(false));
   const save = async (extra) => {
@@ -146,6 +146,27 @@
   });
   $("aiGoSet").addEventListener("click", () => { show("settings"); $("setAi").scrollIntoView({ block: "start" }); $("aiProvider").focus(); });
 
+  // ───────── 모아 허브
+  const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : `${Math.round(m / 60)}시간 전`; };
+  async function loadHub() {
+    const h = await api("/api/hub");
+    $("setHub").hidden = !!h.off; if (h.off) return h;
+    $("hubOff").hidden = h.connected; $("hubOn").hidden = !h.connected;
+    if (!h.connected && !$("hubUrl").value) $("hubUrl").value = h.url || "";
+    $("hubState").textContent = h.connected ? `✓ 연결됨 · ${h.url.replace(/^https:\/\//, "")}${h.last ? ` · ${ago(h.last)} 맞춤` : ""}${h.error ? ` · ✕ ${h.error}` : ""}` : "";
+    return h;
+  }
+  $("hubGo").addEventListener("click", async () => {
+    $("hubMsg").textContent = "연결하는 중…";
+    const r = await api("/api/hub/connect", { url: $("hubUrl").value, password: $("hubPass").value, code: $("hubCode").value, deepseek: $("hubKey").value });
+    if (r.first) $("hubFirst").hidden = false;
+    $("hubMsg").textContent = r.ok ? "" : `✕ ${r.error}`;
+    if (r.ok) { $("hubPass").value = $("hubCode").value = $("hubKey").value = ""; toast("모아 허브에 연결했어요. AI도 허브로 씁니다."); await api("/api/hub/sync", {}); await loadHub(); await loadCfg(); }
+  });
+  $("hubSync").addEventListener("click", async () => { $("hubState").textContent = "맞추는 중…"; const r = await api("/api/hub/sync", {}); await loadHub(); toast(r.ok ? (r.new ? `새로 ${r.new}개를 받았어요.` : "맞췄어요.") : r.error); });
+  $("hubOut").addEventListener("click", async () => { if (!confirm("이 PC를 모아 허브에서 끊을까요? 이 PC의 메모는 그대로 남습니다.")) return; await api("/api/hub/disconnect", {}); await loadHub(); await loadCfg(); toast("연결을 끊었어요."); });
+
+  hooks.show.push((v) => { if (v === "settings") loadHub(); });
   hooks.show.push((v) => { if (v === "ai") { loadCfg().then(() => { loadConvs(); tick(); $("aiText").focus(); }); } if (v === "settings") loadCfg(); });
   window.Moa.askAi = (text) => { loadCfg().then((c) => { if (text && c.ready) ask(text); else if (text) $("aiText").value = text; }); };
   loadCfg();

@@ -16,6 +16,8 @@ PROVIDERS = {
     "claude": {"label": "Claude (Anthropic)", "model": "claude-opus-5-5", "key": True, "external": "Anthropic"},
     "deepseek": {"label": "DeepSeek", "model": "deepseek-chat", "base": "https://api.deepseek.com", "key": True, "external": "DeepSeek(중국 소재 회사)"},
     "ollama": {"label": "내 PC의 모델 (Ollama)", "model": "", "base": "http://127.0.0.1:11434/v1", "key": False, "external": ""},
+    # 모아 허브: 내 서버가 가진 키로 DeepSeek 를 쓴다. 주소와 열쇠는 허브 연결에서 채운다.
+    "hub": {"label": "모아 허브 (내 서버)", "model": "hub", "base": "", "key": True, "external": "모아 허브(→ DeepSeek)"},
 }
 
 
@@ -32,7 +34,7 @@ def chat(cfg: dict, key: str, system: str, messages: list[dict], tools: list[dic
     if not model:
         raise LLMError("모델 이름을 설정에 적어 주세요. 예: qwen2.5:7b")
     if PROVIDERS[p]["key"] and not key:
-        raise LLMError("API 키가 없습니다. 설정에서 넣어 주세요.")
+        raise LLMError("모아 허브에 연결되어 있지 않습니다. 설정에서 연결해 주세요." if p == "hub" else "API 키가 없습니다. 설정에서 넣어 주세요.")
     if p == "claude":
         return _anthropic(model, key, system, messages, tools, timeout)
     base = (cfg.get("base") or PROVIDERS[p]["base"]).rstrip("/")
@@ -57,7 +59,7 @@ def _openai(base, model, key, system, messages, tools, timeout, local=False) -> 
     body = {"model": model, "messages": msgs, "max_tokens": 4096, "stream": False}
     if tools:
         body["tools"] = [{"type": "function", "function": t} for t in tools]
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "User-Agent": "Moa-PC/1"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(base + "/chat/completions", json.dumps(body).encode("utf-8"), headers)
