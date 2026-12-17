@@ -100,16 +100,20 @@ async function free(env, messages, max = 4096) {
 async function chat(env, system, user, max = 4096) {
   const key = await deepseekKey(env);
   if (!key) return free(env, [{ role: "system", content: system }, { role: "user", content: user }], max);
-  const r = await fetch("https://api.deepseek.com/chat/completions", {
-    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    body: JSON.stringify({ model: "deepseek-chat", stream: false, max_tokens: max, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-  });
-  if (r.status === 401 || r.status === 403) throw new Fail(502, "허브의 DeepSeek 키가 맞지 않습니다. 설정에서 다시 넣어 주세요.");
-  if (r.status === 402) throw new Fail(502, "DeepSeek 잔액이 부족합니다.");
-  if (!r.ok) throw new Fail(502, `AI 서비스가 오류를 돌려줬습니다(${r.status}).`);
-  const t = (await r.json())?.choices?.[0]?.message?.content;
-  if (!t) throw new Fail(502, "AI가 답을 주지 않았습니다.");
-  return String(t).trim();
+  const messages = [{ role: "system", content: system }, { role: "user", content: user }];
+  const r = await deepseek(env, key, { model: "deepseek-chat", stream: false, max_tokens: max, messages });
+  const t = r && (await r.json().catch(() => null))?.choices?.[0]?.message?.content;
+  return t ? String(t).trim() : free(env, messages, max);
+}
+// DeepSeek 에 보낸다. 키가 틀렸거나 잔액이 없거나 DeepSeek 가 멈췄으면 null → 무료 AI 로 대신한다.
+async function deepseek(env, key, body) {
+  let r;
+  try { r = await fetch("https://api.deepseek.com/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) }); }
+  catch (e) { console.warn("deepseek network", String(e)); return null; }
+  if (r.ok) return r;
+  console.warn("deepseek status", r.status);
+  await meta.set(env, "key.deepseek.fail", JSON.stringify({ status: r.status, at: Date.now() }));
+  return null;
 }
 async function makeDoc(env, uid, kind, dev) {
   const n = await getNote(env, uid);
@@ -185,10 +189,10 @@ async function route(req, env, url) {
 
   const dev = await auth(req, env);
 
-  if (p === "/api/me") return J({ device: dev.id, name: dev.name, keys: { deepseek: !!(await meta.get(env, "key.deepseek")) } });
+  if (p === "/api/me") return J({ device: dev.id, name: dev.name, keys: { deepseek: !!(await meta.get(env, "key.deepseek")), deepseekFail: JSON.parse((await meta.get(env, "key.deepseek.fail")) || "null") } });
   if (p === "/api/keys" && M === "POST") {
     const b = await req.json();
-    if ("deepseek" in b) b.deepseek ? await meta.set(env, "key.deepseek", await seal(env, String(b.deepseek).trim())) : await meta.del(env, "key.deepseek");
+    if ("deepseek" in b) { b.deepseek ? await meta.set(env, "key.deepseek", await seal(env, String(b.deepseek).trim())) : await meta.del(env, "key.deepseek"); await meta.del(env, "key.deepseek.fail"); }
     return J({ ok: true, keys: { deepseek: !!(await meta.get(env, "key.deepseek")) } });
   }
   if (p === "/api/password" && M === "POST") {
@@ -207,13 +211,13 @@ async function route(req, env, url) {
     const b = await req.json();
     if (!b.model || b.model === "hub") b.model = "deepseek-chat";
     const key = await deepseekKey(env);
-    if (!key) {                       // 키가 없으면 무료 AI 의 답을 OpenAI 꼴로 돌려준다
+    const r = key ? await deepseek(env, key, b) : null;
+    if (r) return new Response(r.body, { status: r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" } });
+    {                                 // 키가 없거나 DeepSeek 가 안 되면 무료 AI 의 답을 OpenAI 꼴로 돌려준다
       const msgs = (Array.isArray(b.messages) ? b.messages : []).map((m) => ({ role: m.role === "system" || m.role === "assistant" ? m.role : "user", content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }));
       const t = await free(env, msgs, +b.max_tokens || 4096);
       return J({ id: "moa-free", object: "chat.completion", model: FREE_MODEL, choices: [{ index: 0, message: { role: "assistant", content: t }, finish_reason: "stop" }] });
     }
-    const r = await fetch("https://api.deepseek.com/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(b) });
-    return new Response(r.body, { status: r.status === 401 ? 502 : r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/json" } });
   }
 
   // 메모 맞추기: 바뀐 것 받기 / 올리기(나중에 고친 쪽이 이긴다)
