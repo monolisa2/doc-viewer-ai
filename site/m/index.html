@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.workers.dev https://api.deepseek.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob: https://cdn.jsdelivr.net; media-src 'self' blob:; img-src 'self' data:; font-src 'self'">
-<meta name="theme-color" content="#3b5bfd">
+<meta name="theme-color" content="#7262d0">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="모아">
 <link rel="manifest" href="manifest.webmanifest">
@@ -15,7 +15,7 @@
   @font-face { font-family: "Freesentation"; src: url("../Freesentation-4Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
   @font-face { font-family: "Freesentation"; src: url("../Freesentation-6SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
   @font-face { font-family: "Freesentation"; src: url("../Freesentation-8ExtraBold.woff2") format("woff2"); font-weight: 800; font-display: swap; }
-  :root { --fg: #171a21; --muted: #565d6b; --line: #e4e7ee; --accent: #3b5bfd; --weak: #eef1ff; --bg: #f5f6fa; --red: #e5484d; }
+  :root { --fg: #171a21; --muted: #565d6b; --line: #e4e7ee; --accent: #7262d0; --weak: #f1eefd; --bg: #f6f5fb; --red: #e5484d; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { height: 100%; }
   body { margin: 0; color: var(--fg); background: var(--bg); font-family: "Freesentation", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 18px; line-height: 1.6; -webkit-font-smoothing: antialiased; }
@@ -29,10 +29,11 @@
   .btn.danger { color: var(--red); } .btn:disabled { opacity: .5; } .btn:active { transform: scale(.97); }
   .icon { border: 0; background: none; font-size: 17px; padding: 8px; color: var(--muted); cursor: pointer; }
   .card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+  .muted, .error, .toast, .state, .live { white-space: pre-line; }
   .muted { color: var(--muted); font-size: 15.5px; } .error { color: var(--red); font-size: 16px; }
   /* 녹음 */
   .rec { text-align: center; padding: 22px 16px 18px; }
-  .mic { width: 104px; height: 104px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 19px; font-weight: 800; box-shadow: 0 10px 26px rgba(59,91,253,.3); cursor: pointer; }
+  .mic { width: 104px; height: 104px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 19px; font-weight: 800; box-shadow: 0 10px 26px rgba(114,98,208,.3); cursor: pointer; }
   .mic.on { background: var(--red); box-shadow: 0 0 0 0 rgba(229,72,77,.5); animation: pulse 1.4s infinite; }
   @keyframes pulse { 70% { box-shadow: 0 0 0 20px rgba(229,72,77,0); } 100% { box-shadow: 0 0 0 0 rgba(229,72,77,0); } }
   .time { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 12px 0 2px; }
@@ -43,14 +44,14 @@
   .state { font-size: 15.5px; font-weight: 600; color: var(--red); }
   .stt { background: var(--weak); border-radius: 14px; padding: 14px; margin: 10px 0; }
   .stt .btn { width: 100%; }
-  .bar { height: 8px; background: #dfe4ff; border-radius: 99px; overflow: hidden; margin: 10px 0 4px; }
+  .bar { height: 8px; background: #e3ddfa; border-radius: 99px; overflow: hidden; margin: 10px 0 4px; }
   .bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   /* 목록 */
   h2 { font-size: 16px; color: var(--muted); font-weight: 600; margin: 14px 2px 8px; }
   .item { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 13px 16px; margin-bottom: 8px; cursor: pointer; }
   .item strong { display: block; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .item span { display: block; color: var(--muted); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tag { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--weak); color: var(--accent); margin-right: 6px; vertical-align: 2px; }
+  .item .tag, .tag { display: inline-block; font-size: 12.5px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--weak); color: var(--accent); margin-right: 6px; vertical-align: 2px; }
   /* 메모 보기 */
   .title { width: 100%; border: 0; background: none; font-size: 22px; font-weight: 800; padding: 4px 2px; outline: none; }
   .body { width: 100%; min-height: 42vh; border: 1px solid var(--line); border-radius: 14px; padding: 14px; background: #fff; font-size: 17.5px; line-height: 1.7; outline: none; resize: vertical; }
@@ -62,12 +63,33 @@
   label { font-weight: 600; font-size: 16px; }
   .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #1d212b; color: #fff; padding: 11px 18px; border-radius: 12px; font-size: 16px; max-width: 88vw; z-index: 9; }
   .check { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 4px 0; } .check input { width: 22px; height: 22px; }
+  .link { border: 0; background: none; color: var(--muted); font-size: 15px; padding: 8px 4px; cursor: pointer; }
+  #hubDot { color: #1a9d55; font-weight: 600; }
+  .login { padding: 22px 18px; } .big { font-size: 22px; color: var(--fg); font-weight: 800; margin: 0 0 6px; }
+  .wide { width: 100%; margin-top: 4px; }
   .foot { margin-top: auto; padding-top: 14px; text-align: center; font-size: 14px; color: var(--muted); }
 </style>
 </head>
 <body>
 <div class="app">
-  <header><h1>모<b>아</b> 모바일</h1><button class="btn" id="goSet" data-testid="go-set">설정</button></header>
+  <header><h1>모<b>아</b> 모바일</h1><button class="link" id="hubDot" hidden data-testid="hub-dot">● PC와 연결됨</button><button class="btn" id="goSet" data-testid="go-set">설정</button></header>
+
+  <!-- 로그인: 허브 주소에서 열었고 아직 연결 전 -->
+  <main id="vLogin" hidden>
+    <section class="card login">
+      <h2 class="big">모아에 로그인</h2>
+      <p class="muted" id="lgInfo">비밀번호를 넣으면 녹음이 PC와 자동으로 맞춰지고, 받아쓰기·회의록도 바로 됩니다.</p>
+      <input class="field" id="lgPass" type="password" autocomplete="current-password" placeholder="비밀번호" data-testid="lg-pass">
+      <div id="lgFirst" hidden>
+        <p class="muted">처음 한 번만: 받은 설정 코드와 DeepSeek 키를 넣고, 위에는 앞으로 쓸 새 비밀번호(8자 이상)를 넣으세요.</p>
+        <input class="field" id="lgCode" autocomplete="off" placeholder="설정 코드" data-testid="lg-code">
+        <input class="field" id="lgKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (sk-…)" data-testid="lg-key">
+      </div>
+      <button class="btn primary wide" id="lgGo" data-testid="lg-go">시작하기</button>
+      <p class="error" id="lgErr" hidden data-testid="lg-err"></p>
+    </section>
+    <button class="link" id="lgSkip">로그인 없이 이 전화기에서만 쓰기</button>
+  </main>
 
   <!-- 첫 화면: 녹음과 목록 -->
   <main id="vHome">
@@ -76,7 +98,7 @@
       <div class="time" id="time" hidden>00:00</div>
       <div class="meter" id="meter" hidden data-testid="meter"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
       <div class="state" id="recState" hidden data-testid="rec-state"></div>
-      <p class="muted" id="recHint">누르면 녹음을 시작합니다. 끝나면 글로 받아써 드려요.</p>
+      <p class="muted" id="recHint"></p>
       <div class="live" id="live" hidden data-testid="live"></div>
       <p class="error" id="recErr" hidden></p>
     </section>
@@ -100,7 +122,7 @@
     <p class="muted" id="nState"></p>
     <div class="row"><button class="btn primary" data-ai="summary" data-testid="ai-summary">요약하기</button><button class="btn primary" data-ai="minutes" data-testid="ai-minutes">회의록 만들기</button></div>
     <div class="row"><button class="btn" id="share" data-testid="share">공유·보내기</button><button class="btn" id="copy">복사</button><button class="btn" id="saveTxt">글 파일로</button><button class="btn" id="saveAudio" hidden>녹음 파일로</button></div>
-    <p class="muted">PC의 모아로 옮기려면 ‘글 파일로’ 또는 ‘녹음 파일로’ 저장한 뒤 PC로 보내세요. 녹음 파일을 PC 모아의 메모 → ‘녹음 파일 받아쓰기’에 넣으면 더 정확하게 받아씁니다.</p>
+    <p class="muted" id="noteHelp"></p>
   </main>
 
   <!-- 설정 -->
@@ -113,7 +135,8 @@
         <input class="field" id="hubUrl" inputmode="url" autocomplete="off" placeholder="https://moa-hub.○○.workers.dev" data-testid="hub-url">
         <input class="field" id="hubPass" type="password" autocomplete="current-password" placeholder="허브 비밀번호" data-testid="hub-pass">
         <div id="hubFirst" hidden>
-          <p class="muted">처음 한 번만: 받은 설정 코드와 새 비밀번호(8자 이상), DeepSeek 키를 넣으세요. 키는 허브에만 암호로 잠가 둡니다.</p>
+          <p class="muted">처음 한 번만: 받은 설정 코드와 새 비밀번호(8자 이상), DeepSeek 키를 넣으세요.
+키는 허브에만 암호로 잠가 둡니다.</p>
           <input class="field" id="hubCode" autocomplete="off" placeholder="설정 코드" data-testid="hub-code">
           <input class="field" id="hubKey" type="password" autocomplete="off" placeholder="DeepSeek API 키 (sk-…)" data-testid="hub-key">
         </div>
@@ -123,25 +146,32 @@
         <label class="check"><input type="checkbox" id="autoMin" data-testid="auto-min"> 녹음이 끝나면 회의록까지 자동으로 만들기</label>
         <div class="row"><button class="btn" id="hubSync" data-testid="hub-sync">지금 맞추기</button><button class="btn" id="hubKeyBtn">DeepSeek 키 바꾸기</button><button class="btn danger" id="hubOut" data-testid="hub-out">연결 끊기</button></div>
       </div>
-      <p class="muted">한 번 로그인하면 이 기기에 키를 넣지 않아도 AI를 쓰고, 메모·녹음·회의록이 PC 모아와 자동으로 맞춰집니다. 녹음은 허브에서 몇 분 안에 받아씁니다.</p>
+      <p class="muted">한 번 로그인하면 이 기기에 키를 넣지 않아도 AI를 쓰고, 메모·녹음·회의록이 PC 모아와 자동으로 맞춰집니다.
+녹음은 허브에서 몇 분 안에 받아씁니다.</p>
     </section>
     <section class="card" id="keyCard">
       <label for="key">DeepSeek API 키</label>
       <input class="field" id="key" type="password" autocomplete="off" placeholder="sk-…" data-testid="key">
       <div class="row"><button class="btn primary" id="keySave" data-testid="key-save">저장</button><button class="btn" id="keyTest">연결 시험</button><button class="btn danger" id="keyClear">지우기</button></div>
       <p class="muted" id="keyState"></p>
-      <p class="muted">요약과 회의록에만 씁니다. 키는 이 전화기의 브라우저에만 저장되고, 요약할 글과 함께 DeepSeek 서버로만 보냅니다. 전화기를 남과 같이 쓰면 넣지 마세요.</p>
+      <p class="muted">요약과 회의록에만 씁니다.
+키는 이 전화기의 브라우저에만 저장되고, 요약할 글과 함께 DeepSeek 서버로만 보냅니다.
+전화기를 남과 같이 쓰면 넣지 마세요.</p>
     </section>
-    <section class="card">
-      <label for="sttSize">받아쓰기</label>
+    <details class="card" id="sttCard">
+      <summary><strong>인터넷이 없을 때 받아쓰기</strong></summary>
+      <p class="muted" id="sttWhy"></p>
       <select class="field" id="sttSize" data-testid="stt-size"><option value="small">정확하게 (처음 한 번 약 250MB 내려받기)</option><option value="base">빠르게 (처음 한 번 약 80MB, 덜 정확)</option></select>
-      <p class="muted">녹음은 이 전화기 안에서 글로 바꿉니다. 소리는 밖으로 나가지 않아요. 내려받은 뒤에는 인터넷 없이도 됩니다. 1분 녹음에 1~2분쯤 걸리고, 긴 회의 녹음은 PC 모아에서 받아쓰면 훨씬 빠릅니다.</p>
-    </section>
+    </details>
     <section class="card">
       <strong>알아 두세요</strong>
-      <p class="muted">· 메모와 녹음은 이 전화기의 브라우저 안에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라지니, 중요한 것은 ‘공유·보내기’로 따로 보관하세요.<br>
-      · 녹음하는 동안 화면에 바로 글이 뜨는 것은 브라우저의 음성 인식이 되는 기기에서만 됩니다. 이때 소리가 브라우저 회사(구글·애플) 서버로 전송될 수 있습니다. 안 되는 기기에서는 녹음이 끝난 뒤 전화기 안에서 받아씁니다.<br>
-      · 홈 화면에 추가하면 앱처럼 쓸 수 있습니다(브라우저 메뉴 → ‘홈 화면에 추가’).</p>
+      <p class="muted" id="knowHub">· 메모·녹음·회의록은 이 전화기와 모아 허브에 저장되고 PC 모아와 자동으로 맞춰집니다.<br>
+      · 녹음하는 동안 화면을 켜 둔 채로 두세요(모아가 화면 꺼짐을 막습니다). 다른 앱으로 넘어가면 녹음이 멈출 수 있어요.<br>
+      · 허브의 녹음 파일은 60일 뒤 지워집니다(글은 남고, 이 전화기의 녹음도 남음).</p>
+      <p class="muted" id="knowLocal">· 메모와 녹음은 이 전화기의 브라우저 안에만 저장됩니다.
+브라우저 데이터를 지우면 함께 사라지니, 중요한 것은 ‘공유·보내기’로 따로 보관하세요.<br>
+      · 녹음하는 동안 화면을 켜 둔 채로 두세요.
+다른 앱으로 넘어가면 녹음이 멈출 수 있어요.</p>
     </section>
   </main>
   <p class="foot">모아 모바일 · <a href="../">PC용 모아</a></p>
@@ -171,7 +201,7 @@
 
   // ───────── 화면
   let cur = null, audioUrl = null;
-  function view(v) { ["vHome", "vNote", "vSet"].forEach((x) => ($(x).hidden = x !== v)); window.scrollTo(0, 0); }
+  function view(v) { ["vHome", "vNote", "vSet", "vLogin"].forEach((x) => ($(x).hidden = x !== v)); window.scrollTo(0, 0); }
   const KIND = { rec: "녹음", summary: "요약", minutes: "회의록", text: "메모" };
   async function list() {
     const all = await store.all();
@@ -234,7 +264,7 @@
       peak = Math.max(peak, rms);
       if (Date.now() - last > 120) { last = Date.now(); hist.push(Math.max(0, Math.min(1, (20 * Math.log10(peak + 1e-6) + 55) / 40))); hist.shift(); peak = 0; bars.forEach((b, i) => (b.style.height = `${4 + hist[i] * 30}px`)); }
       const sec = (Date.now() - rec.t0) / 1000;
-      $("recState").textContent = rms > 0.01 ? "● 녹음 중 · 소리가 잘 들어오고 있어요" : sec > 4 && rec.loud < 5 ? "● 녹음 중 · 소리가 작아요. 전화기를 가까이 두세요" : "● 녹음 중";
+      $("recState").textContent = rms > 0.01 ? "● 녹음 중 · 소리가 잘 들어오고 있어요" : sec > 4 && rec.loud < 5 ? "● 녹음 중 · 소리가 작아요.\n전화기를 가까이 두세요" : "● 녹음 중";
       rec.raf = requestAnimationFrame(tick);
     };
     tick();
@@ -242,14 +272,14 @@
   async function recStart() {
     $("recErr").hidden = true;
     try { rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
-    catch { $("recErr").hidden = false; $("recErr").textContent = "마이크를 쓸 수 없습니다. 브라우저에서 마이크 사용을 허락해 주세요."; return; }
+    catch { $("recErr").hidden = false; $("recErr").textContent = "마이크를 쓸 수 없습니다.\n브라우저에서 마이크 사용을 허락해 주세요."; return; }
     rec.mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
     rec.chunks = []; rec.fin = ""; rec.noSR = false; rec.on = true; rec.t0 = Date.now(); rec.loud = 0;
     rec.mr = new MediaRecorder(rec.stream, rec.mime ? { mimeType: rec.mime } : undefined);
     rec.mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
     rec.mr.start(1000);
     $("mic").classList.add("on"); $("mic").textContent = "멈추기"; $("time").hidden = $("meter").hidden = $("recState").hidden = false; $("live").hidden = true; $("live").textContent = "";
-    $("recHint").textContent = "다 말했으면 ‘멈추기’를 누르세요. 그다음 글로 받아씁니다.";
+    $("recHint").textContent = "다 말했으면 ‘멈추기’를 누르세요.\n그다음 글로 받아씁니다.";
     rec.timer = setInterval(() => ($("time").textContent = clock((Date.now() - rec.t0) / 1000)), 500);
     try { rec.ac = new (window.AudioContext || window.webkitAudioContext)(); rec.ac.resume?.(); meter(); } catch { /* 막대 없이 녹음 */ }
     startSR();
@@ -265,12 +295,12 @@
     const secs = (Date.now() - rec.t0) / 1000;
     const blob = new Blob(rec.chunks, { type: rec.mime || rec.chunks[0]?.type || "audio/webm" });
     $("mic").classList.remove("on"); $("mic").textContent = "녹음"; $("time").hidden = $("meter").hidden = $("recState").hidden = $("live").hidden = true; $("time").textContent = "00:00";
-    $("recHint").textContent = "누르면 녹음을 시작합니다. 끝나면 글로 받아써 드려요.";
+    mode();
     const live = rec.fin.trim();
     const hubOn = onHub();
     await create({ title: `녹음 ${stamp(rec.t0)}`, body: hubOn ? "" : live, kind: "rec", audio: blob, secs, auto: hubOn && autoMin() ? "minutes" : null });
     if (hubOn) transcribe();
-    else if (live) $("nState").textContent = `${clock(secs)} 녹음했어요. 바로 받아쓴 글이에요. 더 정확하게 하려면 ‘다시 받아쓰기’를 누르세요.`;
+    else if (live) $("nState").textContent = `${clock(secs)} 녹음했어요.\n바로 받아쓴 글이에요.\n더 정확하게 하려면 ‘다시 받아쓰기’를 누르세요.`;
     else if (sttReady()) transcribe();          // 모델이 이미 있으면 바로 받아쓴다
   }
   $("mic").addEventListener("click", () => (rec.on ? recStop() : recStart()));
@@ -286,7 +316,7 @@
     const has = !!cur?.audio; $("stt").hidden = !has; if (!has) return;
     if (sttBusy) return;
     $("sttGo").textContent = (cur.body || "").trim() ? "다시 받아쓰기" : "글로 받아쓰기"; $("sttGo").disabled = false; $("sttBar").hidden = true;
-    $("sttText").textContent = onHub() ? "모아 허브에서 받아씁니다. 1시간 회의도 몇 분이면 돼요." : sttReady() ? "전화기 안에서 받아씁니다. 소리는 밖으로 나가지 않아요." : `처음 한 번 받아쓰기 모델(약 ${sttSize() === "small" ? "250" : "80"}MB)을 내려받습니다. 와이파이에서 하세요.`;
+    $("sttText").textContent = onHub() ? "모아 허브에서 받아씁니다.\n1시간 회의도 몇 분이면 돼요." : sttReady() ? "전화기 안에서 받아씁니다.\n소리는 밖으로 나가지 않아요." : `처음 한 번 받아쓰기 모델(약 ${sttSize() === "small" ? "250" : "80"}MB)을 내려받습니다.\n와이파이에서 하세요.`;
   }
   async function decode(blob) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -303,7 +333,7 @@
     if (onHub() && !sttLocal) return hubStt();
     sttLocal = false;
     const size = sttSize(), mb = size === "small" ? 250 : 80;
-    if (!sttReady() && !confirm(`받아쓰기 모델을 처음 한 번 내려받습니다(약 ${mb}MB). 와이파이에서 하는 걸 권해요. 계속할까요?`)) return;
+    if (!sttReady() && !confirm(`받아쓰기 모델을 처음 한 번 내려받습니다(약 ${mb}MB). 와이파이에서 하는 걸 권해요.\n계속할까요?`)) return;
     const id = cur.id; sttBusy = id;
     const ui = (t, pct) => { if (cur?.id !== id) return; $("stt").hidden = false; $("sttGo").disabled = true; $("sttGo").textContent = "받아쓰는 중…"; $("sttText").textContent = t; $("sttBar").hidden = pct == null; if (pct != null) $("sttBar").firstElementChild.style.width = `${Math.max(2, pct)}%`; };
     let lock = null; try { lock = await navigator.wakeLock?.request("screen"); } catch { /* 없음 */ }
@@ -323,15 +353,15 @@
           else if (m.type === "done") ok(m.text);
           else if (m.type === "error") no(new Error(m.text));
         };
-        worker.onerror = () => no(new Error("받아쓰기를 시작하지 못했습니다. 인터넷 연결을 확인해 주세요(처음 한 번 필요)."));
+        worker.onerror = () => no(new Error("받아쓰기를 시작하지 못했습니다.\n인터넷 연결을 확인해 주세요(처음 한 번 필요)."));
         worker.postMessage({ audio, size }, [audio.buffer]);
       });
       const n = await store.get(id);
       if (n) { n.body = text || n.body; n.updated = Date.now(); await store.put(n); }
-      if (cur?.id === id) { cur.body = n?.body || ""; $("nBody").value = cur.body; $("nState").textContent = text ? "받아썼어요. 틀린 곳은 직접 고치거나 ‘회의록 만들기’를 누르세요." : "말소리를 찾지 못했어요."; }
+      if (cur?.id === id) { cur.body = n?.body || ""; $("nBody").value = cur.body; $("nState").textContent = text ? "받아썼어요.\n틀린 곳은 직접 고치거나 ‘회의록 만들기’를 누르세요." : "말소리를 찾지 못했어요."; }
     } catch (e) {
       if (worker) { worker.terminate(); worker = null; }
-      toast(/fetch|network|Failed/i.test(e.message) ? "모델을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요." : e.message || "받아쓰지 못했습니다.");
+      toast(/fetch|network|Failed/i.test(e.message) ? "모델을 내려받지 못했습니다.\n인터넷 연결을 확인해 주세요." : e.message || "받아쓰지 못했습니다.");
     } finally { sttBusy = null; try { lock && lock.release(); } catch { /* 없음 */ } sttBox(); }
   }
   $("sttGo").addEventListener("click", transcribe);
@@ -352,8 +382,8 @@
     if (!key) throw new Error("NOKEY");
     let r;
     try { r = await fetch("https://api.deepseek.com/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify({ model: "deepseek-chat", stream: false, max_tokens: max || 4096, messages: [{ role: "system", content: system }, { role: "user", content: user }] }) }); }
-    catch { throw new Error("AI 서비스에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."); }
-    if (r.status === 401 || r.status === 403) throw new Error("API 키가 맞지 않습니다. 설정에서 다시 넣어 주세요.");
+    catch { throw new Error("AI 서비스에 연결하지 못했습니다.\n인터넷 연결을 확인해 주세요."); }
+    if (r.status === 401 || r.status === 403) throw new Error("API 키가 맞지 않습니다.\n설정에서 다시 넣어 주세요.");
     if (r.status === 402) throw new Error("DeepSeek 잔액이 부족합니다.");
     if (!r.ok) throw new Error(`AI 서비스가 오류를 돌려줬습니다(${r.status}).`);
     const d = await r.json(); const t = d?.choices?.[0]?.message?.content;
@@ -363,7 +393,7 @@
     if (!cur) return; touch(); clearTimeout(saveT); await store.put(cur);
     const body = (cur.body || "").trim(); if (!body) return toast("먼저 글이 있어야 해요.");
     const [label, rule] = RULE[b.dataset.ai], old = b.textContent, all = document.querySelectorAll("[data-ai]");
-    all.forEach((x) => (x.disabled = true)); b.textContent = "만드는 중…"; $("nState").textContent = "AI가 글을 읽고 있어요. 길면 1분쯤 걸립니다.";
+    all.forEach((x) => (x.disabled = true)); b.textContent = "만드는 중…"; $("nState").textContent = "AI가 글을 읽고 있어요.\n길면 1분쯤 걸립니다.";
     try {
       if (onHub()) {
         await pushOne(await store.get(cur.id));
@@ -388,10 +418,10 @@
   const autoMin = () => localStorage.getItem(HUB + ".auto") !== "0";
   async function hubFetch(url, opt = {}) {
     let r;
-    try { r = await fetch(url, opt); } catch { throw new Error("허브에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요."); }
+    try { r = await fetch(url, opt); } catch { throw new Error("허브에 연결하지 못했습니다.\n인터넷 연결을 확인해 주세요."); }
     const d = (r.headers.get("content-type") || "").includes("json") ? await r.json() : null;
     if (!r.ok) {
-      if (r.status === 401 && opt.headers?.Authorization) { localStorage.removeItem(HUB); hubState(); }
+      if (r.status === 401 && opt.headers?.Authorization) { localStorage.removeItem(HUB); hubState(); mode(); }
       throw Object.assign(new Error(d?.error || `허브가 오류를 돌려줬습니다(${r.status}).`), { status: r.status });
     }
     return d ?? r;
@@ -485,7 +515,7 @@
           const d = await api(`/api/notes/${n.uid}/minutes`, { method: "POST" }); await merge(d.note);
           const m = await store.byUid(d.note.uid); n = await store.get(id);
           if (cur?.id === id) { $("nState").textContent = "받아쓰고 회의록도 만들었어요."; minutesLink(m.id); }
-        } catch (e) { if (e.status !== 409 && cur?.id === id) $("nState").textContent = `받아썼어요. 회의록은 만들지 못했어요: ${e.message}`; }
+        } catch (e) { if (e.status !== 409 && cur?.id === id) $("nState").textContent = `받아썼어요.\n회의록은 만들지 못했어요: ${e.message}`; }
       }
       sync();
     } catch (e) {
@@ -502,14 +532,14 @@
   const fname = (ext) => `${(cur.title || "메모").replace(/[\\/:*?"<>|]/g, " ").trim().slice(0, 60) || "메모"}.${ext}`;
   function download(blob, name) { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
   const textOf = () => `${cur.title || ""}\n\n${cur.body || ""}`.trim();
-  $("share").addEventListener("click", async () => { if (!cur) return; touch(); try { if (navigator.share) await navigator.share({ title: cur.title || "메모", text: textOf() }); else { await navigator.clipboard.writeText(textOf()); toast("복사했어요. 원하는 곳에 붙여 넣으세요."); } } catch { /* 취소 */ } });
+  $("share").addEventListener("click", async () => { if (!cur) return; touch(); try { if (navigator.share) await navigator.share({ title: cur.title || "메모", text: textOf() }); else { await navigator.clipboard.writeText(textOf()); toast("복사했어요.\n원하는 곳에 붙여 넣으세요."); } } catch { /* 취소 */ } });
   $("copy").addEventListener("click", async () => { touch(); try { await navigator.clipboard.writeText(textOf()); toast("복사했어요."); } catch { toast("복사하지 못했습니다."); } });
   $("saveTxt").addEventListener("click", () => { touch(); download(new Blob(["\ufeff" + textOf()], { type: "text/plain;charset=utf-8" }), fname("txt")); });
   $("saveAudio").addEventListener("click", () => { if (!cur?.audio) return; const t = cur.audio.type || ""; download(cur.audio, cur.audio.name || fname(t.includes("mp4") ? "m4a" : t.includes("webm") ? "webm" : "audio")); });
 
   // ───────── 설정
   let setFrom = "vHome";
-  const keyState = () => { $("keyState").textContent = localStorage.getItem(KEY) ? "키가 저장되어 있어요." : "아직 키가 없어요. 키가 없어도 녹음과 받아쓰기는 됩니다."; $("key").value = ""; };
+  const keyState = () => { $("keyState").textContent = localStorage.getItem(KEY) ? "키가 저장되어 있어요." : "아직 키가 없어요.\n키가 없어도 녹음과 받아쓰기는 됩니다."; $("key").value = ""; };
   $("goSet").addEventListener("click", () => { setFrom = cur ? "vNote" : "vHome"; keyState(); hubState(); $("sttSize").value = sttSize(); view("vSet"); });
   const devName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? "아이폰" : /iPad/.test(u) ? "아이패드" : /Android/.test(u) ? "안드로이드 전화기" : "브라우저"; };
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : `${Math.round(m / 60)}시간 전`; };
@@ -527,24 +557,51 @@
     try { const d = await hubFetch(u + "/api/hello"); if (d?.hub !== "moa") throw new Error(); hubFirst = !d.ready; $("hubFirst").hidden = !hubFirst; $("hubGo").textContent = hubFirst ? "처음 설정하고 연결" : "연결"; }
     catch { $("hubState").textContent = "✕ 이 주소에서 모아 허브를 찾지 못했어요."; }
   });
+  // 허브에 로그인(처음이면 설정). 처음 설정이 필요한데 코드가 없으면 {first:true}
+  async function connectHub(url, password, code, deepseek) {
+    if (!url || !password) throw new Error("비밀번호를 넣어 주세요.");
+    const hello = await hubFetch(url + "/api/hello"); if (hello?.hub !== "moa") throw new Error("이 주소에서 모아 허브를 찾지 못했어요.");
+    if (!hello.ready && !code) return { first: true };
+    const body = hello.ready ? { password, name: devName() } : { code, password, deepseek, name: devName() };
+    const d = await hubFetch(url + (hello.ready ? "/api/login" : "/api/setup"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    localStorage.setItem(HUB, JSON.stringify({ url, tok: d.token, device: d.device })); localStorage.setItem(HUB + ".url", url); localStorage.removeItem(HUB + ".since");
+    for (const n of await store.all()) if (!n.dirty) { n.dirty = 1; await store.put(n); }      // 이 기기의 메모도 허브에 올린다
+    mode(); sync().then(() => list());
+    return { ok: true };
+  }
   $("hubGo").addEventListener("click", async () => {
-    const url = hubUrl(), password = $("hubPass").value;
-    if (!url || !password) return toast("허브 주소와 비밀번호를 넣어 주세요.");
     $("hubState").textContent = "연결하는 중…";
     try {
-      const hello = await hubFetch(url + "/api/hello"); if (hello?.hub !== "moa") throw new Error("이 주소에서 모아 허브를 찾지 못했어요.");
-      if (!hello.ready && $("hubFirst").hidden) { hubFirst = true; $("hubFirst").hidden = false; $("hubGo").textContent = "처음 설정하고 연결"; $("hubState").textContent = "처음 한 번 설정이 필요해요. 설정 코드와 DeepSeek 키를 넣어 주세요."; return; }
-      const body = hello.ready ? { password, name: devName() } : { code: $("hubCode").value.trim(), password, deepseek: $("hubKey").value.trim(), name: devName() };
-      const d = await hubFetch(url + (hello.ready ? "/api/login" : "/api/setup"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-      localStorage.setItem(HUB, JSON.stringify({ url, tok: d.token, device: d.device })); localStorage.setItem(HUB + ".url", url); localStorage.removeItem(HUB + ".since");
-      $("hubPass").value = $("hubCode").value = $("hubKey").value = "";
-      for (const n of await store.all()) if (!n.dirty) { n.dirty = 1; await store.put(n); }      // 이 기기의 메모도 허브에 올린다
-      hubState(); toast("허브에 연결했어요."); await sync(); hubState();
+      const r = await connectHub(hubUrl(), $("hubPass").value, $("hubCode").value.trim(), $("hubKey").value.trim());
+      if (r.first) { $("hubFirst").hidden = false; $("hubGo").textContent = "처음 설정하고 연결"; $("hubState").textContent = "처음 한 번 설정이 필요해요.\n설정 코드와 DeepSeek 키를 넣어 주세요."; return; }
+      $("hubPass").value = $("hubCode").value = $("hubKey").value = ""; hubState(); toast("허브에 연결했어요.");
     } catch (e) { $("hubState").textContent = "✕ " + e.message; }
   });
+  $("lgGo").addEventListener("click", async () => {
+    $("lgErr").hidden = true; $("lgGo").disabled = true; $("lgGo").textContent = "들어가는 중…";
+    try {
+      const r = await connectHub(location.origin, $("lgPass").value, $("lgCode").value.trim(), $("lgKey").value.trim());
+      if (r.first) { $("lgFirst").hidden = false; $("lgErr").hidden = false; $("lgErr").textContent = "처음 한 번 설정이 필요해요.\n설정 코드와 DeepSeek 키를 넣어 주세요."; }
+      else { $("lgPass").value = $("lgCode").value = $("lgKey").value = ""; await list(); view("vHome"); toast("로그인했어요.\n이제 녹음해 보세요."); }
+    } catch (e) { $("lgErr").hidden = false; $("lgErr").textContent = e.message; }
+    $("lgGo").disabled = false; $("lgGo").textContent = "시작하기";
+  });
+  $("lgPass").addEventListener("keydown", (e) => { if (e.key === "Enter") $("lgGo").click(); });
+  $("lgSkip").addEventListener("click", () => { localStorage.setItem("moa.m.local", "1"); view("vHome"); });
+  $("hubDot").addEventListener("click", () => $("goSet").click());
+
+  // 허브에 연결됐는지에 따라 안내 글을 바꾼다
+  function mode() {
+    const on = onHub();
+    $("hubDot").hidden = !on;
+    if (!rec.on) $("recHint").textContent = on ? "누르면 녹음을 시작합니다.\n멈추면 받아쓰고 회의록까지 만들어 드려요." : "누르면 녹음을 시작합니다.\n끝나면 글로 받아써 드려요.";
+    $("noteHelp").textContent = on ? "PC 모아에도 자동으로 들어가요." : "PC로 옮기려면 ‘글 파일로’ 또는 ‘녹음 파일로’ 저장해서 보내세요.";
+    $("sttWhy").textContent = on ? "평소에는 모아 허브가 받아씁니다(1시간 회의도 몇 분). 인터넷이 안 되거나 하루 무료 한도를 넘었을 때만 전화기 안에서 받아씁니다.\n이때는 느려요(1분 녹음에 1~2분)." : "녹음을 이 전화기 안에서 글로 바꿉니다.\n소리는 밖으로 나가지 않아요.\n1분 녹음에 1~2분쯤 걸립니다.\n모아 허브에 연결하면 훨씬 빨라요.";
+    $("knowHub").hidden = !on; $("knowLocal").hidden = on;
+  }
   $("hubSync").addEventListener("click", async () => { $("hubState").textContent = "맞추는 중…"; await sync(); hubState(); toast("맞췄어요."); });
-  $("hubOut").addEventListener("click", () => { if (!confirm("이 기기를 허브에서 끊을까요? 이 기기의 메모는 그대로 남습니다.")) return; const h = hub(); localStorage.removeItem(HUB); localStorage.removeItem(HUB + ".since"); hubState(); if (h) fetch(h.url + `/api/devices/${h.device}`, { method: "DELETE", headers: { Authorization: `Bearer ${h.tok}` } }).catch(() => {}); toast("연결을 끊었어요."); });
-  $("hubKeyBtn").addEventListener("click", async () => { const k = prompt("새 DeepSeek API 키를 붙여 넣으세요. 허브에만 암호로 잠가 둡니다."); if (!k) return; try { await api("/api/keys", { json: { deepseek: k.trim() } }); toast("허브의 키를 바꿨어요."); } catch (e) { toast(e.message); } });
+  $("hubOut").addEventListener("click", () => { if (!confirm("이 기기를 허브에서 끊을까요? 이 기기의 메모는 그대로 남습니다.")) return; const h = hub(); localStorage.removeItem(HUB); localStorage.removeItem(HUB + ".since"); localStorage.setItem("moa.m.local", "1"); hubState(); mode(); if (h) fetch(h.url + `/api/devices/${h.device}`, { method: "DELETE", headers: { Authorization: `Bearer ${h.tok}` } }).catch(() => {}); toast("연결을 끊었어요."); });
+  $("hubKeyBtn").addEventListener("click", async () => { const k = prompt("새 DeepSeek API 키를 붙여 넣으세요.\n허브에만 암호로 잠가 둡니다."); if (!k) return; try { await api("/api/keys", { json: { deepseek: k.trim() } }); toast("허브의 키를 바꿨어요."); } catch (e) { toast(e.message); } });
   $("autoMin").addEventListener("change", () => localStorage.setItem(HUB + ".auto", $("autoMin").checked ? "1" : "0"));
   $("setBack").addEventListener("click", () => view(setFrom));
   $("keySave").addEventListener("click", () => { const k = $("key").value.trim(); if (!k) return toast("키를 붙여 넣어 주세요."); localStorage.setItem(KEY, k); keyState(); toast("저장했어요."); });
@@ -553,12 +610,31 @@
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   navigator.storage?.persist?.();
-  list().then(() => sync());
+  mode();
+  list().then(() => sync()).then(() => takeShared());
+  // '공유 → 모아'로 받은 녹음을 메모로 만들고 받아쓴다
+  async function takeShared() {
+    if (!/[?&]shared=1/.test(location.search)) return;
+    history.replaceState(null, "", location.pathname);
+    try {
+      const c = await caches.open("moa-share"), r = await c.match("shared-audio"); if (!r) return;
+      const blob = await r.blob(), name = decodeURIComponent(r.headers.get("X-Name") || "공유한 녹음");
+      await c.delete("shared-audio");
+      await create({ title: name.replace(/\.[^.]+$/, ""), kind: "rec", audio: blob, auto: onHub() && autoMin() ? "minutes" : null });
+      toast("받은 녹음을 메모로 만들었어요.");
+      if (onHub() || sttReady()) transcribe();
+    } catch { toast("공유한 녹음을 받지 못했어요."); }
+  }
+  // 허브 주소에서 열었고 아직 로그인 전이면 로그인 화면부터
+  if (!hub()) fetch("/api/hello").then((r) => r.ok && r.json()).then((d) => {
+    if (d?.hub !== "moa") return;
+    localStorage.setItem(HUB + ".url", location.origin);
+    if (localStorage.getItem("moa.m.local") !== "1") { $("lgFirst").hidden = !!d.ready; view("vLogin"); $("lgPass").focus(); }
+  }).catch(() => {});
   setInterval(() => { if (document.visibilityState === "visible") sync(); }, 30000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") sync(); });
   window.addEventListener("online", () => sync());
-  // 허브 주소에서 열었으면 주소를 미리 채운다
-  if (!hub() && !localStorage.getItem(HUB + ".url")) fetch("/api/hello").then((r) => r.ok && r.json()).then((d) => { if (d?.hub === "moa") localStorage.setItem(HUB + ".url", location.origin); }).catch(() => {});
+
 })();
 </script>
 </body>

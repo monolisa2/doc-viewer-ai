@@ -250,6 +250,7 @@ export default {
       }
       const f = SITE[url.pathname === "/" ? "/index.html" : url.pathname];
       if (!f) return new Response("없는 주소입니다.", { status: 404 });
+      if (f[2] && typeof f[1] === "string") f[1] = unb64(f[1]);       // 그림은 처음 한 번만 풀어 둔다
       return new Response(f[1], { headers: { "Content-Type": f[0], "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" } });
     }
     const h = cors(req);
