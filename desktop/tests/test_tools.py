@@ -678,6 +678,13 @@ def test_ai_ask_with_tools(tmp_path, monkeypatch):
     seen.clear()
     conv2, m = ask(None, "계속 찾아")
     assert len(m["tools"]) == 8 and seen[-1][3] is False
+    assert m["tools"][0]["label"] == "파일 이름으로 찾기"
+    # 본문에 없고 파일 이름에만 있으면 그 파일을 알려 준다(빈 PDF '규정.pdf')
+    script[:] = [{"calls": [("search_documents", {"query": "규정 나이"})]}, {"text": "읽어 볼게요."}]
+    seen.clear()
+    conv3, m = ask(None, "규정 나이")
+    assert f"file_id={ids['규정.pdf']} 규정.pdf" in seen[1][2][-1]["content"] and m["tools"][0]["label"] == "문서에서 찾기"
+    a.ai.delete(conv3)
     assert sorted(p.name for p in docs.iterdir()) == ["규정.pdf", "메모.txt"]                  # 원본은 그대로
     assert len(a.ai.convs()) == 2
     a.ai.delete(conv2)
