@@ -26,6 +26,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName=모아
+SetupIconFile=moafinder.ico
+UninstallDisplayIcon={app}\MoaFinder.exe
 CloseApplications=force
 RestartApplications=no
 

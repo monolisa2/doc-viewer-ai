@@ -163,7 +163,7 @@ def start_tray(app, ui, quit_app):
 
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((4, 4, 60, 60), radius=16, fill=(86, 105, 255, 255))
+    d.rounded_rectangle((4, 4, 60, 60), radius=16, fill=(114, 98, 208, 255))
     d.ellipse((17, 17, 39, 39), outline="white", width=6)
     d.line((36, 36, 47, 47), fill="white", width=6)
     run = lambda fn: (lambda icon, item: threading.Thread(target=fn, daemon=True).start())  # noqa: E731

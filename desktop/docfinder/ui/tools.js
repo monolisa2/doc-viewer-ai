@@ -189,7 +189,7 @@
     } else { // 모자이크·자르기: 범위만 보여 준다
       const r = box(a, b);
       if (tool === "crop") { ctx.fillStyle = "rgba(10,14,30,.45)"; ctx.fillRect(0, 0, ov.width, ov.height); ctx.clearRect(r.x, r.y, r.w, r.h); }
-      ctx.setLineDash([6 * scale(), 4 * scale()]); ctx.lineWidth = 1.5 * scale(); ctx.strokeStyle = "#3b5bfd"; ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.setLineDash([6 * scale(), 4 * scale()]); ctx.lineWidth = 1.5 * scale(); ctx.strokeStyle = "#7262d0"; ctx.strokeRect(r.x, r.y, r.w, r.h);
     }
     ctx.restore();
   }
