@@ -523,3 +523,4 @@ button:disabled { opacity: .45; cursor: default; }
 .notes-meta label { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; color: var(--muted); font-weight: 600; }
 .notes-meta input { height: 36px; padding: 0 10px; border: 1.5px solid var(--line); border-radius: 9px; background: #fff; font-size: 14.5px; } #noteGrp { width: 130px; }
 .note-ai { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+#noteAudio { width: 100%; margin: 8px 0 0; }

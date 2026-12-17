@@ -12,6 +12,7 @@ import io
 import json
 import mimetypes
 import os
+import platform
 import re
 import secrets
 import subprocess
@@ -28,6 +29,7 @@ from .search import Searcher
 from .store import Store
 from .ai import Agent
 from .keys import Keys
+from .hub import Hub, HubError
 from .speech import AUDIO_EXT, Speech
 from .tools import ffmpeg_exe, stamp as file_stamp
 from . import llm
@@ -61,6 +63,7 @@ class App:
                 store.add_folder(str(Path(f)))
         self.jobs = Jobs(store.path.parent / "work", self.out_dir)
         self.ai = Agent(self, Keys(store.path.parent / "keys.bin"))
+        self.hub = Hub(store, self.ai.keys, store.path.parent, on_new=self._hub_new)
         self.speech = Speech(store.path.parent, ffmpeg_exe, self._speech_done)
         self.alarms: list[dict] = []        # 울린 알림(화면이 가져가면 비운다)
         self.video = Downloader(self.out_dir)
@@ -187,7 +190,8 @@ class App:
     # ───────── 메모: 받아쓰기, 요약·회의록, 알림
     def _speech_done(self, name: str, text: str, seconds: float) -> dict:
         title = f"녹음 받아쓰기: {Path(name).stem}"[:200]
-        nid = self.store.save_note(None, title, text[:200_000], False, time.time(), grp="녹음")
+        nid = self.store.save_note(None, title, text[:200_000], False, time.time(), grp="녹음", kind="rec")
+        self.hub.kick()
         return {"note": nid, "minutes": round(seconds / 60, 1)}
 
     def speech_upload(self, name: str, stream, length: int) -> dict:
@@ -251,8 +255,30 @@ class App:
         if cut:
             text += "\n\n(글이 길어 앞부분 6만 자만 보고 만들었습니다.)"
         base = re.sub(r"^(녹음 받아쓰기|요약|회의록|다듬은 글): ", "", n["title"] or "제목 없음")
-        nid = self.store.save_note(None, f"{label}: {base}"[:200], text[:200_000], False, time.time(), grp=n.get("grp") or "")
+        nid = self.store.save_note(None, f"{label}: {base}"[:200], text[:200_000], False, time.time(), grp=n.get("grp") or "", kind=kind if kind in ("summary", "minutes") else "", src=n.get("uid"))
+        self.hub.kick()
         return {"ok": True, "id": nid}
+
+    # ───────── 모아 허브
+    def hub_connect(self, b: dict) -> dict:
+        if "hub" in self.disabled:
+            return {"ok": False, "error": "이 PC에서는 모아 허브를 쓰지 않도록 정해져 있습니다."}
+        r = self.hub.connect(str(b.get("url") or ""), str(b.get("password") or ""), str(b.get("code") or "").strip(), str(b.get("deepseek") or "").strip(), name=("PC " + (os.environ.get("COMPUTERNAME") or platform.node() or "")).strip()[:40])
+        if r.get("ok"):
+            self.store.set("ai_provider", "hub")          # 키 없이 허브로 AI를 쓴다
+        return r
+
+    def _hub_new(self, rows: list[dict]):
+        for r in rows:
+            label = {"minutes": "회의록", "summary": "요약", "rec": "녹음"}.get(r["kind"], "메모")
+            text = f"📱 {label} 도착: {r['title'] or '제목 없음'}"
+            self.alarms.append({"id": r["id"], "title": r["title"], "text": text})
+            del self.alarms[:-20]
+            if self.ui is not None:
+                try:
+                    self.ui.notify(text)
+                except Exception:
+                    pass
 
     def _alarm_loop(self):
         while True:
@@ -276,6 +302,8 @@ class App:
 
     def start_background(self):
         threading.Thread(target=self._alarm_loop, daemon=True).start()
+        if "hub" not in self.disabled:
+            threading.Thread(target=self.hub.loop, daemon=True).start()
         self.auto.start()
         self.watcher.sync(self.store.folders())
 
@@ -525,7 +553,7 @@ def make_handler(app: App):
         def _authed(self, u=None) -> bool:
             if secrets.compare_digest(self.headers.get("X-Token") or "", app.token):
                 return True
-            if u is not None and self.command == "GET" and (u.path.startswith("/api/capture/") or u.path == "/api/doc/page"):
+            if u is not None and self.command == "GET" and (u.path.startswith("/api/capture/") or u.path in ("/api/doc/page", "/api/hub/audio")):
                 return secrets.compare_digest((parse_qs(u.query).get("k") or [""])[0], app.token)
             return False
 
@@ -602,6 +630,19 @@ def make_handler(app: App):
                     return self._json({"errors": app.store.errors()})
                 if u.path == "/api/ai/config":
                     return self._json(app.ai.config())
+                if u.path == "/api/hub":
+                    return self._json({**app.hub.status(), "off": "hub" in app.disabled})
+                if u.path == "/api/hub/audio":
+                    uid = one("uid")
+                    if not re.fullmatch(r"[\w-]{8,64}", uid):
+                        return self._json({"error": "bad"}, 400)
+                    try:
+                        got = app.hub.audio(uid)
+                    except HubError as e:
+                        return self._json({"error": str(e)}, 502)
+                    if not got:
+                        return self._json({"error": "녹음이 없습니다."}, 404)
+                    return self._file(got[0], got[1])
                 if u.path == "/api/ai/convs":
                     return self._json({"convs": app.ai.convs()})
                 if u.path == "/api/ai/state":
@@ -744,6 +785,12 @@ def make_handler(app: App):
                 return self._json(app.capture.record_stop())
             if u.path == "/api/ai/config":
                 return self._json(app.ai.set_config(b))
+            if u.path == "/api/hub/connect":
+                return self._json(app.hub_connect(b))
+            if u.path == "/api/hub/disconnect":
+                return self._json(app.hub.disconnect())
+            if u.path == "/api/hub/sync":
+                return self._json(app.hub.sync())
             if u.path == "/api/ai/test":
                 return self._json(app.ai.test())
             if u.path == "/api/ai/ask":
@@ -765,6 +812,7 @@ def make_handler(app: App):
                 nid = b.get("id") if isinstance(b.get("id"), int) else None
                 nid = app.store.save_note(nid, str(b.get("title") or "")[:200], str(b.get("body") or "")[:200_000], bool(b.get("pinned")), time.time(),
                                           grp=str(b["grp"]).strip()[:60] if isinstance(b.get("grp"), str) else None, alarm=float(b["alarm"]) if isinstance(b.get("alarm"), (int, float)) and 0 <= b["alarm"] < 4e9 else None)
+                app.hub.kick()
                 return self._json({"ok": True, "id": nid})
             if u.path == "/api/note/ai":
                 return self._json(app.note_ai(int(_num(b.get("id"))), str(b.get("kind") or "")))
@@ -773,6 +821,7 @@ def make_handler(app: App):
             if u.path == "/api/note/delete":
                 if isinstance(b.get("id"), int):
                     app.store.delete_note(b["id"])
+                    app.hub.kick()
                 return self._json({"ok": True})
             if u.path == "/api/outdir/open":
                 app.out_dir().mkdir(parents=True, exist_ok=True)

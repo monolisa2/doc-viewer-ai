@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import time
+import uuid
 from pathlib import Path
 
 SCHEMA = """
@@ -90,6 +92,13 @@ class Store:
         if "grp" not in ncols:        # 메모 그룹·알림(나중에 생긴 칸)
             self.conn.execute("ALTER TABLE notes ADD COLUMN grp TEXT NOT NULL DEFAULT ''")
             self.conn.execute("ALTER TABLE notes ADD COLUMN alarm REAL NOT NULL DEFAULT 0")
+        if "uid" not in ncols:        # 모아 허브와 맞추기(나중에 생긴 칸)
+            for c in ("uid TEXT", "dirty INTEGER NOT NULL DEFAULT 1", "kind TEXT NOT NULL DEFAULT ''", "src TEXT", "hub_audio TEXT"):
+                self.conn.execute(f"ALTER TABLE notes ADD COLUMN {c}")
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS notes_uid ON notes(uid)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS note_tombs (uid TEXT PRIMARY KEY, at REAL NOT NULL)")
+        for (nid,) in self.conn.execute("SELECT id FROM notes WHERE uid IS NULL").fetchall():
+            self.conn.execute("UPDATE notes SET uid = ? WHERE id = ?", (str(uuid.uuid4()), nid))
         self.eseq = self.conn.execute("SELECT coalesce(max(eseq), 0) FROM chunks").fetchone()[0]
         self.removed = 0  # 지운 조각 수(검색 쪽이 벡터 캐시를 언제 새로 짤지 정하는 데 씀)
 
@@ -257,16 +266,17 @@ class Store:
         return [r["grp"] for r in self.q("SELECT grp, count(*) AS n FROM notes WHERE grp != '' GROUP BY grp ORDER BY n DESC, grp LIMIT 100")]
 
     def note(self, note_id: int) -> dict | None:
-        r = self.q("SELECT id, title, body, pinned, created, updated, grp, alarm FROM notes WHERE id = ?", (note_id,))
+        r = self.q("SELECT id, uid, title, body, pinned, created, updated, grp, alarm, kind, hub_audio FROM notes WHERE id = ?", (note_id,))
         return dict(r[0]) if r else None
 
-    def save_note(self, note_id: int | None, title: str, body: str, pinned: bool, now: float, grp: str | None = None, alarm: float | None = None) -> int:
+    def save_note(self, note_id: int | None, title: str, body: str, pinned: bool, now: float, grp: str | None = None, alarm: float | None = None, kind: str = "", src: str | None = None) -> int:
         flat = flatten(title + body)
         with self.lock:
             if note_id and self.q("SELECT 1 FROM notes WHERE id = ?", (note_id,)):
-                self.x("UPDATE notes SET title=?, body=?, flat=?, pinned=?, updated=? WHERE id=?", (title, body, flat, int(pinned), now, note_id))
+                self.x("UPDATE notes SET title=?, body=?, flat=?, pinned=?, updated=?, dirty=1 WHERE id=?", (title, body, flat, int(pinned), now, note_id))
             else:
-                note_id = self.x("INSERT INTO notes(title, body, flat, pinned, created, updated) VALUES (?,?,?,?,?,?)", (title, body, flat, int(pinned), now, now)).lastrowid
+                note_id = self.x("INSERT INTO notes(title, body, flat, pinned, created, updated, uid, dirty, kind, src) VALUES (?,?,?,?,?,?,?,1,?,?)",
+                                 (title, body, flat, int(pinned), now, now, str(uuid.uuid4()), kind, src)).lastrowid
             if grp is not None:
                 self.x("UPDATE notes SET grp = ? WHERE id = ?", (grp, note_id))
             if alarm is not None:
@@ -285,7 +295,45 @@ class Store:
         return [dict(r) for r in self.q("SELECT id, title, body, updated FROM notes ORDER BY updated DESC")]
 
     def delete_note(self, note_id: int):
-        self.x("DELETE FROM notes WHERE id = ?", (note_id,))
+        with self.lock:
+            r = self.q("SELECT uid FROM notes WHERE id = ?", (note_id,))
+            if r and r[0]["uid"]:
+                self.x("INSERT OR REPLACE INTO note_tombs(uid, at) VALUES (?, ?)", (r[0]["uid"], time.time()))
+            self.x("DELETE FROM notes WHERE id = ?", (note_id,))
+
+    # ---- 모아 허브와 맞추기. 허브의 시각은 1000분의 1초, 여기는 초.
+    def hub_dirty(self) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT id, uid, title, body, grp, kind, src, created, updated FROM notes WHERE dirty = 1 AND uid IS NOT NULL AND (title != '' OR body != '') LIMIT 200")]
+
+    def hub_clean(self, uid: str, updated: float):
+        self.x("UPDATE notes SET dirty = 0 WHERE uid = ? AND updated = ?", (uid, updated))
+
+    def hub_tombs(self) -> list[dict]:
+        return [dict(r) for r in self.q("SELECT uid, at FROM note_tombs LIMIT 200")]
+
+    def hub_tomb_done(self, uid: str):
+        self.x("DELETE FROM note_tombs WHERE uid = ?", (uid,))
+
+    def hub_merge(self, r: dict, groups: dict) -> tuple[str, int | None]:
+        """허브에서 받은 메모 하나를 반영한다. ("new"|"upd"|"del"|"keep", 메모 번호)"""
+        with self.lock:
+            cur = self.q("SELECT id, dirty, updated FROM notes WHERE uid = ?", (r["uid"],))
+            cur = dict(cur[0]) if cur else None
+            if r.get("deleted"):
+                if cur:
+                    self.x("DELETE FROM notes WHERE id = ?", (cur["id"],))
+                return "del", None
+            upd = (r.get("updated") or 0) / 1000
+            if cur and cur["dirty"] and cur["updated"] > upd:          # 여기서 더 나중에 고친 것은 남긴다
+                return "keep", cur["id"]
+            title, body, kind = str(r.get("title") or ""), str(r.get("body") or ""), str(r.get("kind") or "")
+            grp = str(r.get("grp") or "") or groups.get(kind, "")
+            vals = (title, body, flatten(title + body), grp, kind, r.get("src"), r.get("audio"), (r.get("created") or 0) / 1000 or upd, upd)
+            if cur:
+                self.x("UPDATE notes SET title=?, body=?, flat=?, grp=?, kind=?, src=?, hub_audio=?, created=?, updated=?, dirty=0 WHERE id=?", vals + (cur["id"],))
+                return "upd", cur["id"]
+            nid = self.x("INSERT INTO notes(title, body, flat, grp, kind, src, hub_audio, created, updated, dirty, uid) VALUES (?,?,?,?,?,?,?,?,?,0,?)", vals + (r["uid"],)).lastrowid
+            return "new", nid
 
     # ---- 즐겨찾기
     def set_fav(self, path: str, on: bool, now: float):

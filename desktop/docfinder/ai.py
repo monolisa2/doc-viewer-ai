@@ -67,9 +67,16 @@ class Agent:
         p = self.store.get("ai_provider", "") or ""
         if p not in llm.PROVIDERS:
             p = ""
+        has = lambda k: bool(self._key(k))  # noqa: E731
         return {"provider": p, "model": self.store.get(f"ai_model_{p}", "") if p else "", "base": self.store.get("ai_base_ollama", "") or "",
-                "hasKey": bool(p and self.keys.get(p)), "ready": bool(p) and (not llm.PROVIDERS[p]["key"] or bool(self.keys.get(p))) and bool(p != "ollama" or self.store.get("ai_model_ollama", "")),
-                "providers": {k: {"label": v["label"], "model": v["model"], "key": v["key"], "external": v["external"], "hasKey": bool(self.keys.get(k)), "saved": self.store.get(f"ai_model_{k}", "") or ""} for k, v in llm.PROVIDERS.items()}}
+                "hasKey": bool(p and has(p)), "ready": bool(p) and (not llm.PROVIDERS[p]["key"] or has(p)) and bool(p != "ollama" or self.store.get("ai_model_ollama", "")),
+                "providers": {k: {"label": v["label"], "model": v["model"], "key": v["key"], "external": v["external"], "hasKey": has(k), "saved": self.store.get(f"ai_model_{k}", "") or ""} for k, v in llm.PROVIDERS.items()}}
+
+    def _key(self, p: str) -> str:
+        if p == "hub":                    # 허브는 키 대신 이 기기의 열쇠로 들어간다
+            c = self.app.hub.conf() if getattr(self.app, "hub", None) else None
+            return c["tok"] if c else ""
+        return self.keys.get(p)
 
     def set_config(self, b: dict) -> dict:
         p = str(b.get("provider") or "")
@@ -88,6 +95,9 @@ class Agent:
 
     def _cfg(self) -> tuple[dict, str]:
         c = self.config()
+        if c["provider"] == "hub":
+            h = self.app.hub.conf() or {}
+            return {"provider": "hub", "model": "hub", "base": (h.get("url") or "") + "/v1"}, self._key("hub")
         return {"provider": c["provider"], "model": c["model"], "base": c["base"]}, (self.keys.get(c["provider"]) if c["provider"] else "")
 
     def test(self) -> dict:

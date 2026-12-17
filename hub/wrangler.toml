@@ -1,0 +1,24 @@
+# 모아 허브 (나 혼자 쓰는 서버). 배포: README의 "모아 허브" 참고.
+name = "moa-hub"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# 전화기용 모아(site/m)는 build.mjs 가 src/site.js 로 넣는다
+[build]
+command = "node build.mjs"
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moa-hub"
+database_id = "f09531b8-6d81-405c-b1f2-19348ac8fb57"
+
+[triggers]
+crons = ["*/10 * * * *"]
+
+[observability]
+enabled = true

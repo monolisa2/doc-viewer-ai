@@ -716,3 +716,115 @@ def test_notes_groups_alarm_ai_and_speech_rules(tmp_path, monkeypatch):
     assert a._speech_done("회의 녹음.m4a", "[00:00] 안녕하세요", 65)["minutes"] == 1.1
     assert store.notes("", "녹음")[0]["title"] == "녹음 받아쓰기: 회의 녹음"
     store.close()
+
+
+def test_hub_sync_with_fake_hub(tmp_path):
+    """모아 허브: 로그인, 이 PC 메모 올리기, 전화기 메모·녹음 받기, 나중에 고친 쪽이 이김, 지우기 전달, AI는 허브 열쇠로."""
+    import json as _json
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from docfinder import llm
+
+    notes, seen = {}, {"ua": set(), "auth": set()}
+    srv_t = [0]
+
+    def put(uid, d):
+        srv_t[0] += 1
+        notes[uid] = {**notes.get(uid, {}), **d, "uid": uid, "srv": srv_t[0]}
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _j(self, o, code=200):
+            b = _json.dumps(o).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def _ok(self):
+            seen["ua"].add(self.headers.get("User-Agent"))
+            if self.path in ("/api/hello",) or self.path.startswith("/api/login"):
+                return True
+            seen["auth"].add(self.headers.get("Authorization"))
+            return self.headers.get("Authorization") == "Bearer TOK"
+
+        def do_GET(self):
+            if not self._ok():
+                return self._j({"error": "로그인이 필요합니다."}, 401)
+            if self.path == "/api/hello":
+                return self._j({"hub": "moa", "ready": True})
+            if self.path.startswith("/api/notes?since="):
+                since = int(self.path.split("=")[1])
+                return self._j({"notes": sorted([n for n in notes.values() if n["srv"] >= since], key=lambda n: n["srv"]), "more": False})
+            if self.path.endswith("/audio"):
+                b = b"RIFF-fake-audio"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+        def do_PUT(self):
+            if not self._ok():
+                return self._j({"error": "x"}, 401)
+            d = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            uid = self.path.split("/")[3]
+            if uid in notes and notes[uid].get("updated", 0) > d.get("updated", 0):
+                return self._j({"note": notes[uid]})
+            put(uid, d)
+            self._j({"note": notes[uid]})
+
+        def do_POST(self):
+            self._ok()
+            d = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/api/login":
+                return self._j({"token": "TOK", "device": "dev-1"} if d["password"] == "pw-12345678" else {"error": "비밀번호가 맞지 않습니다."}, 200 if d["password"] == "pw-12345678" else 403)
+
+    hs = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=hs.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{hs.server_address[1]}"
+    store = Store(tmp_path / "d" / "index.db")
+    a = App(store, None)
+    mine = store.save_note(None, "PC 메모", "이 PC에서 적음", False, time.time())
+    assert not a.hub_connect({"url": url, "password": "wrong"})["ok"]
+    assert a.hub_connect({"url": url, "password": "pw-12345678"})["ok"]
+    assert a.ai.config()["provider"] == "hub" and a.ai.config()["ready"]
+    # 전화기가 올린 녹음과 회의록
+    now = int(time.time() * 1000)
+    put("phone-rec-0001", {"title": "녹음 12.17", "body": "[00:00] 예산은 2억", "kind": "rec", "created": now, "updated": now, "audio": "audio/webm", "deleted": 0})
+    r = a.hub.sync()
+    assert r["ok"] and r["new"] == 0                                 # 처음 맞출 때는 알리지 않는다
+    up = [n for n in notes.values() if n.get("title") == "PC 메모"]
+    assert up and up[0]["body"] == "이 PC에서 적음" and store.hub_dirty() == []
+    got = [n for n in store.notes("") if n["title"] == "녹음 12.17"]
+    assert got and got[0]["grp"] == "녹음"
+    rec = store.note(got[0]["id"])
+    assert rec["kind"] == "rec" and rec["hub_audio"] == "audio/webm"
+    p, mime = a.hub.audio(rec["uid"])
+    assert p.read_bytes() == b"RIFF-fake-audio" and mime == "audio/webm"
+    put("phone-min-0001", {"title": "회의록: 녹음 12.17", "body": "결정: 예산 2억", "kind": "minutes", "created": now + 5, "updated": now + 5, "deleted": 0})
+    r = a.hub.sync()
+    assert r["new"] == 1 and a.alarms[-1]["text"].startswith("📱 회의록 도착")
+    # 양쪽에서 고침: 나중에 고친 쪽이 이긴다
+    store.save_note(rec["id"], "녹음 12.17 (PC에서 고침)", rec["body"], False, time.time() + 100)
+    put("phone-rec-0001", {"title": "전화기에서 고침(먼저)", "updated": now + 10})
+    a.hub.sync()
+    assert notes["phone-rec-0001"]["title"] == "녹음 12.17 (PC에서 고침)" and store.note(rec["id"])["title"] == "녹음 12.17 (PC에서 고침)"
+    # 지우기: 여기서 지우면 허브에, 허브에서 지우면 여기에
+    store.delete_note(mine)
+    put("phone-min-0001", {"deleted": 1, "updated": now + 20})
+    a.hub.sync()
+    assert any(n.get("deleted") for n in notes.values() if n.get("title") in ("PC 메모", None) or n["uid"] != "phone-rec-0001")
+    assert not [n for n in store.notes("") if n["title"].startswith("회의록")]
+    assert seen["ua"] == {"Moa-PC/1"} and seen["auth"] == {"Bearer TOK"}
+    # AI 는 허브 주소 + 이 기기의 열쇠로
+    cfg, key = a.ai._cfg()
+    assert cfg["base"] == url + "/v1" and key == "TOK" and cfg["provider"] == "hub"
+    assert llm.PROVIDERS["hub"]["key"]
+    a.hub.disconnect()
+    assert not a.ai.config()["ready"] and a.hub.sync()["ok"] is False
+    hs.shutdown()
+    store.close()
