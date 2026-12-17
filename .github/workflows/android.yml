@@ -1,0 +1,46 @@
+name: android
+
+on:
+  push:
+    branches: [main]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  pull_request:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 릴리스 올리기에 필요
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - name: 서명 열쇠 꺼내기 (비밀 값이 있을 때만)
+        if: github.event_name != 'pull_request'
+        env:
+          KS: ${{ secrets.MOA_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > "$RUNNER_TEMP/moa.jks"; echo "MOA_KEYSTORE=$RUNNER_TEMP/moa.jks" >> "$GITHUB_ENV"; fi
+      - name: APK 만들기
+        working-directory: android
+        env:
+          MOA_BUILD: ${{ github.run_number }}
+          MOA_KEY_PASS: ${{ secrets.MOA_KEY_PASS }}
+        run: gradle assembleRelease lintRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Moa-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+      - name: 릴리스 'android' 에 올리기
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && env.MOA_KEYSTORE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk Moa.apk
+          gh release view android >/dev/null 2>&1 || gh release create android --prerelease --latest=false --title "모아 안드로이드 앱" --notes "안드로이드 휴대폰에서 Moa.apk 를 받아 설치하세요."
+          gh release upload android Moa.apk --clobber

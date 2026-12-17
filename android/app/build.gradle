@@ -1,0 +1,31 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "app.moa.mobile"
+    compileSdk 35
+    defaultConfig {
+        applicationId "app.moa.mobile"
+        minSdk 26
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("MOA_BUILD") ?: "1")
+        versionName "1.0." + (System.getenv("MOA_BUILD") ?: "0")
+        buildConfigField "String", "HUB_URL", "\"" + project.property("moaHub") + "\""
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            // 서명 열쇠는 저장소에 두지 않는다. CI 가 비밀 값에서 꺼내 파일로 만들어 준다.
+            def ks = System.getenv("MOA_KEYSTORE")
+            if (ks) { storeFile file(ks); storePassword System.getenv("MOA_KEY_PASS"); keyAlias "moa"; keyPassword System.getenv("MOA_KEY_PASS") }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv("MOA_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies { implementation "androidx.core:core:1.13.1" }

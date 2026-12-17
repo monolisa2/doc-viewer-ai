@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 UA = "Moa-PC/1"                    # 이름 없는 요청은 Cloudflare 가 막는다
-GROUPS = {"rec": "녹음", "minutes": "회의록", "summary": "요약"}
+GROUPS = {"rec": "녹음", "minutes": "회의록", "summary": "요약", "todo": "할 일", "talk": "화자 구분", "photo": "사진 글자"}
 AUDIO_EXT = {"audio/mp4": ".m4a", "audio/webm": ".webm", "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/ogg": ".ogg", "audio/x-m4a": ".m4a"}
 
 
