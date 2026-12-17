@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.deepseek.com; media-src 'self' blob:; img-src 'self' data:; font-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.deepseek.com https://cdn.jsdelivr.net https://huggingface.co https://*.huggingface.co https://*.hf.co; worker-src 'self' blob: https://cdn.jsdelivr.net; media-src 'self' blob:; img-src 'self' data:; font-src 'self'">
 <meta name="theme-color" content="#3b5bfd">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="모아">
@@ -38,6 +38,13 @@
   .time { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; margin: 12px 0 2px; }
   .live { text-align: left; margin-top: 12px; max-height: 170px; overflow: auto; font-size: 17px; background: var(--bg); border-radius: 12px; padding: 12px 14px; white-space: pre-wrap; }
   .live i { color: var(--muted); font-style: normal; }
+  .meter { display: flex; align-items: flex-end; justify-content: center; gap: 4px; height: 34px; margin: 8px 0 2px; }
+  .meter i { width: 6px; height: 4px; border-radius: 3px; background: var(--red); transition: height .08s; }
+  .state { font-size: 15.5px; font-weight: 600; color: var(--red); }
+  .stt { background: var(--weak); border-radius: 14px; padding: 14px; margin: 10px 0; }
+  .stt .btn { width: 100%; }
+  .bar { height: 8px; background: #dfe4ff; border-radius: 99px; overflow: hidden; margin: 10px 0 4px; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
   /* 목록 */
   h2 { font-size: 16px; color: var(--muted); font-weight: 600; margin: 14px 2px 8px; }
   .item { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 13px 16px; margin-bottom: 8px; cursor: pointer; }
@@ -66,7 +73,9 @@
     <section class="card rec">
       <button class="mic" id="mic" data-testid="mic">녹음</button>
       <div class="time" id="time" hidden>00:00</div>
-      <p class="muted" id="recHint">누르면 녹음을 시작하고, 말하는 대로 글로 받아씁니다.</p>
+      <div class="meter" id="meter" hidden data-testid="meter"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <div class="state" id="recState" hidden data-testid="rec-state"></div>
+      <p class="muted" id="recHint">누르면 녹음을 시작합니다. 끝나면 글로 받아써 드려요.</p>
       <div class="live" id="live" hidden data-testid="live"></div>
       <p class="error" id="recErr" hidden></p>
     </section>
@@ -80,6 +89,11 @@
     <div class="row"><button class="btn" id="back" data-testid="back">← 목록</button><span style="flex:1"></span><button class="btn danger" id="del">지우기</button></div>
     <input class="title" id="nTitle" placeholder="제목" data-testid="n-title">
     <audio id="nAudio" controls hidden></audio>
+    <div class="stt" id="stt" hidden data-testid="stt">
+      <button class="btn primary" id="sttGo" data-testid="stt-go">글로 받아쓰기</button>
+      <div class="bar" id="sttBar" hidden><div></div></div>
+      <p class="muted" id="sttText" style="margin:6px 2px 0"></p>
+    </div>
     <textarea class="body" id="nBody" placeholder="받아쓴 글이 여기에 들어옵니다. 직접 고쳐도 됩니다." data-testid="n-body"></textarea>
     <p class="muted" id="nState"></p>
     <div class="row"><button class="btn primary" data-ai="summary" data-testid="ai-summary">요약하기</button><button class="btn primary" data-ai="minutes" data-testid="ai-minutes">회의록 만들기</button></div>
@@ -98,9 +112,14 @@
       <p class="muted">요약과 회의록에만 씁니다. 키는 이 전화기의 브라우저에만 저장되고, 요약할 글과 함께 DeepSeek 서버로만 보냅니다. 전화기를 남과 같이 쓰면 넣지 마세요.</p>
     </section>
     <section class="card">
+      <label for="sttSize">받아쓰기</label>
+      <select class="field" id="sttSize" data-testid="stt-size"><option value="small">정확하게 (처음 한 번 약 250MB 내려받기)</option><option value="base">빠르게 (처음 한 번 약 80MB, 덜 정확)</option></select>
+      <p class="muted">녹음은 이 전화기 안에서 글로 바꿉니다. 소리는 밖으로 나가지 않아요. 내려받은 뒤에는 인터넷 없이도 됩니다. 1분 녹음에 1~2분쯤 걸리고, 긴 회의 녹음은 PC 모아에서 받아쓰면 훨씬 빠릅니다.</p>
+    </section>
+    <section class="card">
       <strong>알아 두세요</strong>
       <p class="muted">· 메모와 녹음은 이 전화기의 브라우저 안에만 저장됩니다. 브라우저 데이터를 지우면 함께 사라지니, 중요한 것은 ‘공유·보내기’로 따로 보관하세요.<br>
-      · 말하는 대로 받아쓰기는 전화기 브라우저의 음성 인식을 씁니다. 이때 소리가 브라우저 회사(구글·애플) 서버로 전송될 수 있습니다.<br>
+      · 녹음하는 동안 화면에 바로 글이 뜨는 것은 브라우저의 음성 인식이 되는 기기에서만 됩니다. 이때 소리가 브라우저 회사(구글·애플) 서버로 전송될 수 있습니다. 안 되는 기기에서는 녹음이 끝난 뒤 전화기 안에서 받아씁니다.<br>
       · 홈 화면에 추가하면 앱처럼 쓸 수 있습니다(브라우저 메뉴 → ‘홈 화면에 추가’).</p>
     </section>
   </main>
@@ -144,7 +163,7 @@
     if (audioUrl) URL.revokeObjectURL(audioUrl); audioUrl = null;
     $("nAudio").hidden = $("saveAudio").hidden = !n.audio;
     if (n.audio) { audioUrl = URL.createObjectURL(n.audio); $("nAudio").src = audioUrl; }
-    view("vNote");
+    sttBox(); view("vNote");
   }
   let saveT;
   const touch = () => { if (!cur) return; cur.title = $("nTitle").value; cur.body = $("nBody").value; cur.updated = Date.now(); clearTimeout(saveT); saveT = setTimeout(() => store.put(cur), 400); };
@@ -154,50 +173,132 @@
   async function create(n) { const now = Date.now(); const id = await store.put({ title: "", body: "", kind: "text", created: now, updated: now, ...n }); await open(id); return id; }
   $("newText").addEventListener("click", () => create({ title: "" }).then(() => $("nBody").focus()));
 
-  // ───────── 녹음 + 말하는 대로 받아쓰기(브라우저 음성 인식이 있을 때)
+  // ───────── 녹음. 소리 크기 막대로 녹음되는 것을 보여 준다.
+  // 화면에 바로 글이 뜨는 것(브라우저 음성 인식)은 되는 기기에서만 덤으로 쓴다. 안드로이드 크롬은 녹음과 같이 쓰면 조용히 실패하는 일이 많아,
+  // 진짜 받아쓰기는 녹음이 끝난 뒤 전화기 안의 Whisper 가 한다.
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const rec = { on: false, mr: null, chunks: [], stream: null, sr: null, fin: "", t0: 0, timer: null, mime: "" };
-  function showLive(interim) { const l = $("live"); l.textContent = rec.fin; if (interim) { const i = document.createElement("i"); i.textContent = interim; l.appendChild(i); } l.scrollTop = l.scrollHeight; }
+  const rec = { on: false, mr: null, chunks: [], stream: null, sr: null, fin: "", t0: 0, timer: null, mime: "", ac: null, raf: 0, loud: 0 };
+  function showLive(interim) {
+    const l = $("live"); if (!rec.fin && !interim) return;
+    l.hidden = false; l.textContent = rec.fin; if (interim) { const i = document.createElement("i"); i.textContent = interim; l.appendChild(i); } l.scrollTop = l.scrollHeight;
+  }
   function startSR() {
-    if (!SR || !rec.on) return;
+    if (!SR || !rec.on || rec.noSR) return;
     const r = (rec.sr = new SR()); r.lang = "ko-KR"; r.continuous = true; r.interimResults = true;
     r.onresult = (e) => { let it = ""; for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript; if (e.results[i].isFinal) rec.fin += t.trim() + "\n"; else it += t; } showLive(it); };
-    r.onerror = (e) => { if (e.error === "not-allowed" || e.error === "service-not-allowed") { rec.noSR = true; } };
-    r.onend = () => { if (rec.on && !rec.noSR) setTimeout(startSR, 200); };      // 말이 끊기면 멈추므로 녹음 중에는 다시 켠다
+    r.onerror = (e) => { if (["not-allowed", "service-not-allowed", "audio-capture", "language-not-supported"].includes(e.error)) rec.noSR = true; };
+    r.onend = () => { if (rec.on && !rec.noSR) setTimeout(startSR, 250); };
     try { r.start(); } catch { /* 이미 켜져 있음 */ }
+  }
+  function meter() {
+    const an = rec.ac.createAnalyser(); an.fftSize = 512; rec.ac.createMediaStreamSource(rec.stream).connect(an);
+    const buf = new Float32Array(an.fftSize), bars = [...document.querySelectorAll("#meter i")], hist = bars.map(() => 0);
+    let peak = 0, last = 0;
+    const tick = () => {
+      if (!rec.on) return;
+      an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v;
+      const rms = Math.sqrt(s / buf.length); if (rms > 0.01) rec.loud++;
+      peak = Math.max(peak, rms);
+      if (Date.now() - last > 120) { last = Date.now(); hist.push(Math.max(0, Math.min(1, (20 * Math.log10(peak + 1e-6) + 55) / 40))); hist.shift(); peak = 0; bars.forEach((b, i) => (b.style.height = `${4 + hist[i] * 30}px`)); }
+      const sec = (Date.now() - rec.t0) / 1000;
+      $("recState").textContent = rms > 0.01 ? "● 녹음 중 · 소리가 잘 들어오고 있어요" : sec > 4 && rec.loud < 5 ? "● 녹음 중 · 소리가 작아요. 전화기를 가까이 두세요" : "● 녹음 중";
+      rec.raf = requestAnimationFrame(tick);
+    };
+    tick();
   }
   async function recStart() {
     $("recErr").hidden = true;
-    try { rec.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    try { rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } }); }
     catch { $("recErr").hidden = false; $("recErr").textContent = "마이크를 쓸 수 없습니다. 브라우저에서 마이크 사용을 허락해 주세요."; return; }
     rec.mime = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || "";
-    rec.chunks = []; rec.fin = ""; rec.noSR = false; rec.on = true; rec.t0 = Date.now();
+    rec.chunks = []; rec.fin = ""; rec.noSR = false; rec.on = true; rec.t0 = Date.now(); rec.loud = 0;
     rec.mr = new MediaRecorder(rec.stream, rec.mime ? { mimeType: rec.mime } : undefined);
     rec.mr.ondataavailable = (e) => { if (e.data.size) rec.chunks.push(e.data); };
     rec.mr.start(1000);
-    $("mic").classList.add("on"); $("mic").textContent = "멈추기"; $("time").hidden = false; $("live").hidden = !SR; showLive("");
-    $("recHint").textContent = SR ? "녹음하고 있어요. 말하는 대로 아래에 적힙니다." : "녹음하고 있어요. 이 브라우저는 받아쓰기가 안 돼서 소리만 저장합니다.";
+    $("mic").classList.add("on"); $("mic").textContent = "멈추기"; $("time").hidden = $("meter").hidden = $("recState").hidden = false; $("live").hidden = true; $("live").textContent = "";
+    $("recHint").textContent = "다 말했으면 ‘멈추기’를 누르세요. 그다음 글로 받아씁니다.";
     rec.timer = setInterval(() => ($("time").textContent = clock((Date.now() - rec.t0) / 1000)), 500);
+    try { rec.ac = new (window.AudioContext || window.webkitAudioContext)(); rec.ac.resume?.(); meter(); } catch { /* 막대 없이 녹음 */ }
     startSR();
     try { rec.lock = await navigator.wakeLock?.request("screen"); } catch { /* 화면 꺼짐 방지는 되는 곳에서만 */ }
   }
   async function recStop() {
-    rec.on = false; clearInterval(rec.timer);
+    rec.on = false; clearInterval(rec.timer); cancelAnimationFrame(rec.raf);
     try { rec.sr && rec.sr.stop(); } catch { /* 이미 멈춤 */ }
     try { rec.lock && rec.lock.release(); } catch { /* 없음 */ }
     await new Promise((ok) => { rec.mr.onstop = ok; rec.mr.stop(); });
-    rec.stream.getTracks().forEach((t) => t.stop());
+    rec.stream.getTracks().forEach((t) => t.stop()); try { rec.ac && rec.ac.close(); } catch { /* 없음 */ }
     await new Promise((ok) => setTimeout(ok, 350));       // 마지막 말이 글로 들어올 틈
     const secs = (Date.now() - rec.t0) / 1000;
     const blob = new Blob(rec.chunks, { type: rec.mime || rec.chunks[0]?.type || "audio/webm" });
-    $("mic").classList.remove("on"); $("mic").textContent = "녹음"; $("time").hidden = true; $("time").textContent = "00:00"; $("live").hidden = true;
-    $("recHint").textContent = "누르면 녹음을 시작하고, 말하는 대로 글로 받아씁니다.";
-    await create({ title: `녹음 ${stamp(rec.t0)}`, body: rec.fin.trim(), kind: "rec", audio: blob, secs });
-    $("nState").textContent = rec.fin.trim() ? `${clock(secs)} 녹음했어요. 받아쓴 글을 확인하고 고쳐 주세요.` : `${clock(secs)} 녹음했어요. 받아쓴 글이 없습니다. ‘녹음 파일로’ 저장해 PC 모아에서 받아쓸 수 있어요.`;
+    $("mic").classList.remove("on"); $("mic").textContent = "녹음"; $("time").hidden = $("meter").hidden = $("recState").hidden = $("live").hidden = true; $("time").textContent = "00:00";
+    $("recHint").textContent = "누르면 녹음을 시작합니다. 끝나면 글로 받아써 드려요.";
+    const live = rec.fin.trim();
+    await create({ title: `녹음 ${stamp(rec.t0)}`, body: live, kind: "rec", audio: blob, secs });
+    if (live) $("nState").textContent = `${clock(secs)} 녹음했어요. 바로 받아쓴 글이에요. 더 정확하게 하려면 ‘다시 받아쓰기’를 누르세요.`;
+    else if (sttReady()) transcribe();          // 모델이 이미 있으면 바로 받아쓴다
   }
   $("mic").addEventListener("click", () => (rec.on ? recStop() : recStart()));
   $("pickAudio").addEventListener("click", () => $("audioFile").click());
-  $("audioFile").addEventListener("change", async () => { const f = $("audioFile").files[0]; $("audioFile").value = ""; if (!f) return; await create({ title: f.name.replace(/\.[^.]+$/, ""), kind: "rec", audio: f }); $("nState").textContent = "녹음 파일을 넣었어요. 전화기에서는 이미 녹음된 파일을 받아쓰지 못합니다. PC 모아에 넣으면 받아씁니다."; });
+  $("audioFile").addEventListener("change", async () => { const f = $("audioFile").files[0]; $("audioFile").value = ""; if (!f) return; await create({ title: f.name.replace(/\.[^.]+$/, ""), kind: "rec", audio: f }); if (sttReady()) transcribe(); });
+
+  // ───────── 받아쓰기(전화기 안의 Whisper)
+  const STT = "moa.m.stt";
+  const sttSize = () => localStorage.getItem(STT + ".size") || "small";
+  const sttReady = () => localStorage.getItem(`${STT}.ok.${sttSize()}`) === "1";
+  let worker = null, sttBusy = null;
+  function sttBox() {
+    const has = !!cur?.audio; $("stt").hidden = !has; if (!has) return;
+    if (sttBusy) return;
+    $("sttGo").textContent = (cur.body || "").trim() ? "다시 받아쓰기" : "글로 받아쓰기"; $("sttGo").disabled = false; $("sttBar").hidden = true;
+    $("sttText").textContent = sttReady() ? "전화기 안에서 받아씁니다. 소리는 밖으로 나가지 않아요." : `처음 한 번 받아쓰기 모델(약 ${sttSize() === "small" ? "250" : "80"}MB)을 내려받습니다. 와이파이에서 하세요.`;
+  }
+  async function decode(blob) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    const ac = new Ctx({ sampleRate: 16000 });
+    try {
+      const b = await ac.decodeAudioData(await blob.arrayBuffer());
+      const out = new Float32Array(b.length);
+      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / b.numberOfChannels; }
+      return out;
+    } finally { ac.close(); }
+  }
+  async function transcribe() {
+    if (!cur?.audio || sttBusy) return;
+    const size = sttSize(), mb = size === "small" ? 250 : 80;
+    if (!sttReady() && !confirm(`받아쓰기 모델을 처음 한 번 내려받습니다(약 ${mb}MB). 와이파이에서 하는 걸 권해요. 계속할까요?`)) return;
+    const id = cur.id; sttBusy = id;
+    const ui = (t, pct) => { if (cur?.id !== id) return; $("stt").hidden = false; $("sttGo").disabled = true; $("sttGo").textContent = "받아쓰는 중…"; $("sttText").textContent = t; $("sttBar").hidden = pct == null; if (pct != null) $("sttBar").firstElementChild.style.width = `${Math.max(2, pct)}%`; };
+    let lock = null; try { lock = await navigator.wakeLock?.request("screen"); } catch { /* 없음 */ }
+    try {
+      ui("녹음을 읽는 중…", null);
+      const audio = await decode(cur.audio);
+      if (audio.length < 8000) throw new Error("녹음이 너무 짧아요.");
+      const mins = audio.length / 16000 / 60;
+      worker = worker || new Worker("stt.js", { type: "module" });
+      const text = await new Promise((ok, no) => {
+        worker.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === "download") ui(`받아쓰기 모델 내려받는 중 ${Math.round(m.loaded / 1e6)} / ${Math.round(m.total / 1e6)}MB (처음 한 번만)`, (m.loaded / m.total) * 100);
+          else if (m.type === "status") ui(`${m.text}…`, null);
+          else if (m.type === "progress") { localStorage.setItem(`${STT}.ok.${size}`, "1"); ui(`글로 받아쓰는 중 ${Math.round((m.done / m.total) * 100)}%${mins > 3 ? ` · ${Math.ceil(mins * 1.5 * (1 - m.done / m.total))}분쯤 남음` : ""}`, (m.done / m.total) * 100); }
+          else if (m.type === "partial") { if (cur?.id === id) $("nBody").value = m.text; }
+          else if (m.type === "done") ok(m.text);
+          else if (m.type === "error") no(new Error(m.text));
+        };
+        worker.onerror = () => no(new Error("받아쓰기를 시작하지 못했습니다. 인터넷 연결을 확인해 주세요(처음 한 번 필요)."));
+        worker.postMessage({ audio, size }, [audio.buffer]);
+      });
+      const n = await store.get(id);
+      if (n) { n.body = text || n.body; n.updated = Date.now(); await store.put(n); }
+      if (cur?.id === id) { cur.body = n?.body || ""; $("nBody").value = cur.body; $("nState").textContent = text ? "받아썼어요. 틀린 곳은 직접 고치거나 ‘회의록 만들기’를 누르세요." : "말소리를 찾지 못했어요."; }
+    } catch (e) {
+      if (worker) { worker.terminate(); worker = null; }
+      toast(/fetch|network|Failed/i.test(e.message) ? "모델을 내려받지 못했습니다. 인터넷 연결을 확인해 주세요." : e.message || "받아쓰지 못했습니다.");
+    } finally { sttBusy = null; try { lock && lock.release(); } catch { /* 없음 */ } sttBox(); }
+  }
+  $("sttGo").addEventListener("click", transcribe);
+  $("sttSize").addEventListener("change", () => { localStorage.setItem(STT + ".size", $("sttSize").value); toast("저장했어요."); });
 
   // ───────── AI: 요약·회의록 (DeepSeek, 내 키로 직접)
   const RULE = {
@@ -244,7 +345,7 @@
   // ───────── 설정
   let setFrom = "vHome";
   const keyState = () => { $("keyState").textContent = localStorage.getItem(KEY) ? "키가 저장되어 있어요." : "아직 키가 없어요. 키가 없어도 녹음과 받아쓰기는 됩니다."; $("key").value = ""; };
-  $("goSet").addEventListener("click", () => { setFrom = cur ? "vNote" : "vHome"; keyState(); view("vSet"); });
+  $("goSet").addEventListener("click", () => { setFrom = cur ? "vNote" : "vHome"; keyState(); $("sttSize").value = sttSize(); view("vSet"); });
   $("setBack").addEventListener("click", () => view(setFrom));
   $("keySave").addEventListener("click", () => { const k = $("key").value.trim(); if (!k) return toast("키를 붙여 넣어 주세요."); localStorage.setItem(KEY, k); keyState(); toast("저장했어요."); });
   $("keyClear").addEventListener("click", () => { localStorage.removeItem(KEY); keyState(); toast("키를 지웠어요."); });
