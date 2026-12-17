@@ -3,6 +3,7 @@
 Cloudflare Workers 위에서 도는 작은 서버입니다. 내 기기(전화기, 여러 PC)가 한 번 로그인해서 씁니다.
 
 - **AI 키 보관**: DeepSeek 키는 허브에만 암호로 잠가 둡니다(D1, AES-GCM). 기기에는 기기 열쇠(token)만 남습니다.
+- **키 없이도 AI**: DeepSeek 키가 없으면 요약·회의록·할 일·묻기·PC 의 AI 를 Cloudflare 무료 AI(`mistral-small-3.1-24b-instruct`, 하루 한도 안)로 합니다. 키를 넣으면 DeepSeek 를 씁니다.
 - **AI 대신 보내기**: `POST /v1/chat/completions` (OpenAI 꼴 그대로 DeepSeek 로). PC 모아의 ‘AI에게 묻기’가 씁니다.
 - **메모 맞추기**: `GET /api/notes?since=`, `PUT /api/notes/:uid` (나중에 고친 쪽이 이김, 지우기도 전달).
 - **녹음**: `PUT/GET /api/notes/:uid/audio` (1.4MB 조각으로 D1에 저장, 60일 뒤 지움. 글은 남김).
