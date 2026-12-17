@@ -45,9 +45,14 @@ h1, h2, h3, p { margin: 0; }
 
 main { overflow: auto; }
 .view { min-height: 100%; }
+/* 찾기 첫 화면: 검색 영역을 화면 한가운데(가로·세로)에 둔다 */
+#view-find:not(.searched) { display: flex; flex-direction: column; justify-content: center; padding-bottom: 6vh; background: radial-gradient(1000px 460px at 50% 36%, #efeafd 0%, rgba(239,234,253,0) 70%); }
+#view-find:not(.searched) .find-head { background: none; }
+#view-find:not(.searched) > * { width: 100%; }
+.find-head > * { max-width: 100%; }
 
 /* 찾기 머리 */
-.find-head { padding: 13vh 32px 18px; text-align: center; transition: padding .25s ease; background: radial-gradient(900px 300px at 50% -40px, #efeafd 0%, rgba(239,234,253,0) 70%); }
+.find-head { padding: 40px 32px 18px; text-align: center; transition: padding .25s ease; background: radial-gradient(900px 300px at 50% -40px, #efeafd 0%, rgba(239,234,253,0) 70%); }
 .hero-title { font-size: 40px; font-weight: 800; letter-spacing: -1.2px; }
 .hero-sub { color: var(--muted); margin: 8px 0 26px; font-size: 17px; }
 .searchbar { max-width: 760px; margin: 0 auto; display: flex; align-items: center; gap: 10px; background: #fff; border: 1.5px solid var(--line); border-radius: 18px; padding: 8px 8px 8px 18px; box-shadow: var(--shadow-lg); transition: border-color .15s, box-shadow .15s; }
