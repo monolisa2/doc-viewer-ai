@@ -50,6 +50,8 @@ TOOLS = [
     _tool("zip_files", "파일들을 ZIP 하나로 묶는다.", {"file_ids": _IDS, "name": {**_S, "description": "압축 파일 이름(선택)"}}, ["file_ids"]),
     _tool("open_location", "탐색기에서 파일 위치를 보여 준다. file_id 또는 이번 대화에서 만든 결과 번호(output) 중 하나.", {"file_id": _I, "output": {**_I, "description": "결과 파일 번호"}}, []),
 ]
+DONE = {"search_documents": "문서에서 찾기", "find_files": "파일 이름으로 찾기", "read_pages": "문서 읽기", "convert_to_pdf": "PDF로 바꾸기",
+        "export_pages": "쪽 뽑기", "render_page_image": "쪽을 그림으로 저장", "merge_pdfs": "PDF 합치기", "zip_files": "압축하기", "open_location": "위치 열기"}
 STEP = {"search_documents": "문서에서 찾는 중", "find_files": "파일 이름으로 찾는 중", "read_pages": "문서를 읽는 중", "convert_to_pdf": "PDF로 바꾸는 중",
         "export_pages": "쪽을 뽑는 중", "render_page_image": "쪽을 그림으로 저장하는 중", "merge_pdfs": "PDF를 합치는 중", "zip_files": "압축하는 중", "open_location": "위치를 여는 중"}
 
@@ -252,7 +254,7 @@ class Agent:
         return r
 
     def _call(self, ctx, name: str, a: dict) -> str:
-        rec = {"tool": name, "label": STEP.get(name, name).replace("는 중", "").replace(" 중", ""), "file": ""}
+        rec = {"tool": name, "label": DONE.get(name, name), "file": ""}
         ctx["tools"].append(rec)
         try:
             out = self._do(ctx, name, a, rec)
@@ -273,6 +275,13 @@ class Agent:
             cs = r.get("chunks") or []
             notes = self._notes(ctx, q)
             if not cs and not notes:
+                # 본문에는 없어도 파일 이름에 있으면(예: 남현석_근로계약서.hwp) 알려 준다 → AI 가 read_pages 로 읽는다
+                from .search import terms_of
+                ts = [flatten(t) for t in terms_of(q) if len(t) >= 2][:6]
+                rows = self.store.q("SELECT id, name FROM files WHERE " + " OR ".join("flat_name LIKE ? ESCAPE '\\'" for _ in ts) + " ORDER BY mtime DESC LIMIT 10",
+                                    ["%" + t.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for t in ts]) if ts else []
+                if rows:
+                    return "본문에서 찾은 발췌문은 없습니다. 이름이 맞는 파일:\n" + "\n".join(f"file_id={r['id']} {r['name']}" for r in rows) + "\n내용이 필요하면 read_pages 로 읽으세요."
                 return "찾은 발췌문이 없습니다."
             return "\n\n".join(notes + [f"[{self._cite(ctx, c['file_id'], c['name'], c['loc'], c['text'])}] {c['name']} (file_id={c['file_id']}{', ' + c['loc'] if c['loc'] else ''})\n{c['text'][:1200]}" for c in cs])
         if name == "find_files":
