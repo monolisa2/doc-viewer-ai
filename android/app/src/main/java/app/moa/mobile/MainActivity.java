@@ -17,6 +17,8 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -26,12 +28,15 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 import androidx.core.content.FileProvider;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Collections;
+import java.io.RandomAccessFile;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 import org.json.JSONObject;
 
@@ -58,18 +63,7 @@ public class MainActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString() + " MoaApp/1");
         web.addJavascriptInterface(new Bridge(), "MoaNative");
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                Uri u = r.getUrl();
-                if (HOST.equals(u.getHost()) && u.getPath() != null && u.getPath().startsWith("/__native/rec/")) {
-                    String id = u.getLastPathSegment();
-                    File f = id != null && id.matches("[\\w-]{8,64}") ? new File(Rec.dir(MainActivity.this), id + ".m4a") : null;
-                    try {
-                        if (f != null && f.isFile()) return new WebResourceResponse("audio/mp4", null, 200, "OK", Collections.singletonMap("Cache-Control", "no-store"), new FileInputStream(f));
-                    } catch (Exception e) { /* 아래 404 */ }
-                    return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, null);
-                }
-                return null;
-            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return nativeFile(r); }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (HOST.equals(u.getHost())) return false;
@@ -80,6 +74,10 @@ public class MainActivity extends Activity {
                 loaded = true;
                 if (pendingJs != null) { v.evaluateJavascript(pendingJs, null); pendingJs = null; }
             }
+        });
+        // 화면의 서비스 워커를 거친 요청은 위 WebViewClient 에 오지 않는다. 그 길에서도 녹음 파일을 내준다.
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) { return nativeFile(r); }
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onPermissionRequest(PermissionRequest r) {
@@ -111,6 +109,20 @@ public class MainActivity extends Activity {
         boolean rec = "app.moa.mobile.REC".equals(getIntent().getAction());
         web.loadUrl(HUB + "/" + (rec ? "?rec=1" : ""));
         takeShare(getIntent());
+    }
+
+    /** /__native/rec/<번호> → 앱이 녹음한(또는 공유로 받은) 파일. */
+    private WebResourceResponse nativeFile(WebResourceRequest r) {
+        Uri u = r.getUrl();
+        if (!HOST.equals(u.getHost()) || u.getPath() == null || !u.getPath().startsWith("/__native/rec/")) return null;
+        File f = Rec.file(this, u.getLastPathSegment());
+        Map<String, String> h = new HashMap<>();
+        h.put("Cache-Control", "no-store");
+        h.put("X-Moa-Native", "1");
+        try {
+            if (f != null) return new WebResourceResponse(f.getName().endsWith(".aac") ? "audio/aac" : "audio/mp4", null, 200, "OK", h, new FileInputStream(f));
+        } catch (Exception e) { /* 아래 404 */ }
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
 
     private void askPerms(String... ps) {
@@ -190,7 +202,24 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public String recState() { return "{\"on\":" + Rec.on() + ",\"t0\":" + Rec.startedAt() + "}"; }
         @JavascriptInterface public void recDone(String id) {
-            if (id != null && id.matches("[\\w-]{8,64}")) new File(Rec.dir(MainActivity.this), id + ".m4a").delete();
+            File f;
+            while ((f = Rec.file(MainActivity.this, id)) != null && !id.equals(Rec.current())) if (!f.delete()) break;
+        }
+        @JavascriptInterface public String recLeft() { return Rec.leftovers(MainActivity.this); }
+        @JavascriptInterface public double recSize(String id) { File f = Rec.file(MainActivity.this, id); return f == null ? -1 : f.length(); }
+        /** 녹음 파일의 off 바이트부터 len 바이트를 base64 로. 화면이 이것으로 파일을 조금씩 받아 간다(네트워크·서비스 워커를 거치지 않는다). */
+        @JavascriptInterface public String recRead(String id, double off, int len) {
+            File f = Rec.file(MainActivity.this, id);
+            if (f == null || off < 0 || len <= 0) return "";
+            len = Math.min(len, 4 << 20);
+            try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+                long o = (long) off;
+                if (o >= raf.length()) return "";
+                byte[] b = new byte[(int) Math.min(len, raf.length() - o)];
+                raf.seek(o);
+                raf.readFully(b);
+                return Base64.encodeToString(b, Base64.NO_WRAP);
+            } catch (Exception e) { return ""; }
         }
         @JavascriptInterface public void copy(String text) {
             runOnUiThread(() -> getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("모아", text)));
