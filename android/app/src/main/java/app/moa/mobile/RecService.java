@@ -21,7 +21,7 @@ public class RecService extends Service {
         Notification n = new Notification.Builder(this, CH)
                 .setSmallIcon(R.drawable.ic_mic)
                 .setContentTitle("모아 녹음 중")
-                .setContentText("화면을 꺼도 계속 녹음합니다. 눌러서 멈추세요.")
+                .setContentText("화면을 꺼도 계속 녹음합니다. 눌러서 모아를 열고 멈추세요.")
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setUsesChronometer(true)

@@ -17,6 +17,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.ValueCallback;
@@ -68,6 +69,11 @@ public class MainActivity extends Activity {
                 Uri u = r.getUrl();
                 if (HOST.equals(u.getHost())) return false;
                 try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) { /* 열 앱 없음 */ }
+                return true;
+            }
+            // 화면(렌더러)이 메모리가 모자라 죽으면 앱째 꺼지지 않고 다시 연다. 녹음은 앱 쪽에서 계속된다.
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                if (v == web) runOnUiThread(MainActivity.this::recreate);
                 return true;
             }
             @Override public void onPageFinished(WebView v, String url) {
@@ -125,6 +131,11 @@ public class MainActivity extends Activity {
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
 
+    @Override protected void onDestroy() {
+        if (web != null) { web.removeJavascriptInterface("MoaNative"); web.destroy(); }
+        super.onDestroy();
+    }
+
     private void askPerms(String... ps) {
         for (String p : ps) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) { requestPermissions(ps, PERM); return; }
     }
@@ -150,12 +161,20 @@ public class MainActivity extends Activity {
             if (c != null && c.moveToFirst()) name = c.getString(0);
         } catch (Exception e) { /* 이름 없음 */ }
         String id = UUID.randomUUID().toString();
-        try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(new File(Rec.dir(this), id + ".m4a"))) {
-            byte[] buf = new byte[65536]; int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-        } catch (Exception e) { Toast.makeText(this, "녹음 파일을 받지 못했어요.", Toast.LENGTH_SHORT).show(); return; }
+        final String nm = name;
         i.setAction(Intent.ACTION_MAIN);           // 화면이 다시 그려질 때 또 받지 않게
-        run("window.moaShared&&moaShared(" + JSONObject.quote(id) + "," + JSONObject.quote(name) + ")");
+        new Thread(() -> {                         // 큰 파일도 화면이 멈추지 않게 따로 옮긴다
+            File f = new File(Rec.dir(this), id + ".m4a");
+            try (InputStream in = getContentResolver().openInputStream(u); OutputStream out = new FileOutputStream(f)) {
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            } catch (Exception e) {
+                f.delete();
+                runOnUiThread(() -> Toast.makeText(this, "녹음 파일을 받지 못했어요.", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            runOnUiThread(() -> run("window.moaShared&&moaShared(" + JSONObject.quote(id) + "," + JSONObject.quote(nm) + ")"));
+        }).start();
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -236,6 +255,33 @@ public class MainActivity extends Activity {
                 Uri u = FileProvider.getUriForFile(MainActivity.this, "app.moa.mobile.files", f);
                 Intent i = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 i.setClipData(ClipData.newRawUri(name, u));
+                runOnUiThread(() -> startActivity(Intent.createChooser(i, "저장하거나 보낼 곳")));
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "파일을 만들지 못했어요.", Toast.LENGTH_SHORT).show());
+            }
+        }
+        /** 큰 파일(긴 녹음)은 조각으로 받는다: saveBegin → saveChunk 여러 번 → saveEnd */
+        private File saving;
+        @JavascriptInterface public String saveBegin(String name) {
+            saving = outFile(name);
+            saving.delete();
+            return saving.getName();
+        }
+        @JavascriptInterface public boolean saveChunk(String key, String b64) {
+            if (saving == null || !saving.getName().equals(key)) return false;
+            try (OutputStream o = new FileOutputStream(saving, true)) { o.write(Base64.decode(b64, Base64.DEFAULT)); return true; }
+            catch (Exception e) { return false; }
+        }
+        @JavascriptInterface public void saveEnd(String key, String mime) {
+            if (saving == null || !saving.getName().equals(key)) return;
+            File f = saving; saving = null;
+            send(f, mime);
+        }
+        private void send(File f, String mime) {
+            try {
+                Uri u = FileProvider.getUriForFile(MainActivity.this, "app.moa.mobile.files", f);
+                Intent i = new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                i.setClipData(ClipData.newRawUri(f.getName(), u));
                 runOnUiThread(() -> startActivity(Intent.createChooser(i, "저장하거나 보낼 곳")));
             } catch (Exception e) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, "파일을 만들지 못했어요.", Toast.LENGTH_SHORT).show());
