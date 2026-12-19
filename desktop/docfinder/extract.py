@@ -170,6 +170,93 @@ def _stream(z: zipfile.ZipFile, name: str, tag: str):
                 el.clear()
 
 
+# 날짜로 보이는 표시 형식(엑셀 기본 번호). 27~36, 50~58 은 한국어·동아시아 날짜 형식이다.
+_DATE_FMT_IDS = set(range(14, 23)) | set(range(27, 37)) | {45, 46, 47} | set(range(50, 59))
+XLSX_BLOCK = 450           # 표를 이만큼씩 나눠 담고, 조각마다 머리글 줄을 다시 붙인다(뜻을 잃지 않게)
+
+
+def _is_date_code(code: str) -> bool:
+    """사용자 표시 형식이 날짜·시각인지. 따옴표 글, [색·조건], \\x 같은 글자는 빼고 본다."""
+    c = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.|_.|\*.', "", code or "").lower()
+    return bool(re.search(r"[ymdhs]", c)) and not re.fullmatch(r"[#0.,%e+\- ;@?/]*", c)
+
+
+def _xlsx_date_styles(z: zipfile.ZipFile, names: set) -> tuple[set, set]:
+    """(날짜인 스타일 번호들, 그중 시각도 보이는 번호들)."""
+    if "xl/styles.xml" not in names:
+        return set(), set()
+    try:
+        root = safe_fromstring(_zread(z, "xl/styles.xml"))
+    except Exception:
+        return set(), set()
+    custom = {}
+    nf = root.find(f"{_S}numFmts")
+    if nf is not None:
+        for f in nf.findall(f"{_S}numFmt"):
+            try:
+                custom[int(f.get("numFmtId"))] = f.get("formatCode") or ""
+            except (TypeError, ValueError):
+                pass
+    dates, times = set(), set()
+    xfs = root.find(f"{_S}cellXfs")
+    for i, xf in enumerate(xfs.findall(f"{_S}xf") if xfs is not None else []):
+        try:
+            fid = int(xf.get("numFmtId") or 0)
+        except ValueError:
+            continue
+        code = custom.get(fid)
+        if code is not None:
+            if _is_date_code(code):
+                dates.add(i)
+                if re.search(r"[hs]", re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", code).lower()):
+                    times.add(i)
+        elif fid in _DATE_FMT_IDS:
+            dates.add(i)
+            if fid in (18, 19, 20, 21, 22, 45, 46, 47, 32, 33, 34, 35):
+                times.add(i)
+    return dates, times
+
+
+def _serial_date(v: str, with_time: bool, d1904: bool) -> str | None:
+    import datetime as _dt
+    try:
+        x = float(v)
+    except ValueError:
+        return None
+    if not 0 <= x < 2_958_466:
+        return None
+    base = _dt.datetime(1904, 1, 1) if d1904 else _dt.datetime(1899, 12, 30)
+    d = base + _dt.timedelta(days=x)
+    d = d.replace(microsecond=0) + _dt.timedelta(seconds=round(d.microsecond / 1e6))
+    if x < 1:                                   # 날짜 없이 시각만
+        return d.strftime("%H:%M")
+    if with_time and (d.hour or d.minute or d.second):
+        return d.strftime("%Y-%m-%d %H:%M")
+    return d.strftime("%Y-%m-%d")
+
+
+def _col(ref: str | None) -> int:
+    n = 0
+    for ch in re.match(r"[A-Z]*", ref or "").group(0):
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+def _header_at(rows: list[dict]) -> int:
+    """앞 5줄 중 머리글 줄의 번호(없으면 -1): 칸이 둘 이상이고 모두 숫자가 아닌 글, 그중 칸이 가장 많은 줄."""
+    best, at = 1, -1
+    for i, r in enumerate(rows[:5]):
+        vals = list(r.values())
+        if len(vals) > best and all(not re.fullmatch(r"[\d,.\-+%: /]+", v) for v in vals):
+            best, at = len(vals), i
+    return at
+
+
+def _render_row(r: dict, lo: int) -> str:
+    hi = max(r)
+    return " | ".join(r.get(i, "") for i in range(lo, hi + 1)).rstrip(" |")
+
+
 def read_xlsx(data: bytes) -> list[Part]:
     z = _zip(data, "엑셀")
     names = set(z.namelist())
@@ -179,6 +266,8 @@ def read_xlsx(data: bytes) -> list[Part]:
             shared.append("".join(t.text or "" for t in si.iter(f"{_S}t"))[:2000])
             if len(shared) >= XLSX_STRINGS:
                 break
+    dates, times = _xlsx_date_styles(z, names)
+    d1904 = False
     # 시트 이름과 파일 연결
     rels = {}
     if "xl/_rels/workbook.xml.rels" in names:
@@ -186,7 +275,10 @@ def read_xlsx(data: bytes) -> list[Part]:
             rels[r.get("Id")] = "xl/" + r.get("Target", "").lstrip("/").removeprefix("xl/")
     sheets = []
     if "xl/workbook.xml" in names:
-        for s in safe_fromstring(_zread(z, "xl/workbook.xml")).iter(f"{_S}sheet"):
+        wb = safe_fromstring(_zread(z, "xl/workbook.xml"))
+        pr = wb.find(f"{_S}workbookPr")
+        d1904 = pr is not None and (pr.get("date1904") or "").lower() in ("1", "true")
+        for s in wb.iter(f"{_S}sheet"):
             target = rels.get(s.get(f"{_R}id"))
             if target in names:
                 sheets.append((s.get("name") or target, target))
@@ -197,11 +289,15 @@ def read_xlsx(data: bytes) -> list[Part]:
     for title, name in sheets:
         if budget <= 0:
             break
-        rows = []
+        rows: list[dict] = []
         for row in _stream(z, name, f"{_S}row"):
-            vals = []
+            vals: dict[int, str] = {}
+            nxt = 0
             for c in row.findall(f"{_S}c"):
                 t = c.get("t")
+                ref = c.get("r")
+                col = _col(ref) if ref else nxt
+                nxt = col + 1
                 if t == "inlineStr":
                     v = "".join(x.text or "" for x in c.iter(f"{_S}t"))
                 else:
@@ -209,16 +305,36 @@ def read_xlsx(data: bytes) -> list[Part]:
                     v = ve.text if ve is not None and ve.text else ""
                     if t == "s" and v.isdigit() and int(v) < len(shared):
                         v = shared[int(v)]
-                if v.strip():
-                    vals.append(v.strip())
+                    elif t in (None, "n") and v and c.get("s") and int(c.get("s")) in dates:
+                        v = _serial_date(v, int(c.get("s")) in times, d1904) or v
+                v = v.strip().replace("\n", " ")
+                if v:
+                    vals[col] = v
             if vals:
-                line = " | ".join(vals)
-                rows.append(line)
-                budget -= len(line) + 1
+                rows.append(vals)
+                budget -= sum(len(v) + 3 for v in vals.values())
                 if budget <= 0:
                     break
-        if rows:
-            out.append(Part("\n".join(rows), f"{title} 시트"))
+        if not rows:
+            continue
+        lo = min(min(r) for r in rows[:200])
+        h = _header_at(rows)
+        lines = [_render_row(r, min(lo, min(r))) for r in rows]
+        if h < 0 or len("\n".join(lines)) <= XLSX_BLOCK:
+            out.append(Part("\n".join(lines), f"{title} 시트"))
+            continue
+        # 긴 표: 머리글 줄을 조각마다 앞에 붙여, 어느 칸이 무엇인지 조각만 봐도 알게 한다
+        head = lines[h]
+        block = lines[:h + 1]
+        size = sum(len(x) + 1 for x in block)
+        for l in lines[h + 1:]:
+            if size + len(l) > XLSX_BLOCK and len(block) > 1:
+                out.append(Part("\n".join(block), f"{title} 시트"))
+                block, size = [head], len(head) + 1
+            block.append(l)
+            size += len(l) + 1
+        if len(block) > 1:
+            out.append(Part("\n".join(block), f"{title} 시트"))
     return out
 
 
@@ -301,6 +417,51 @@ def _hwp_para_text(payload: bytes) -> str:
     return "".join(out).strip()
 
 
+HWPTAG_DISTRIBUTE_DOC_DATA = 28
+
+
+def _msvc_rand(seed: int):
+    """MSVC srand()/rand() 와 같은 수열(배포용 문서의 열쇠를 푸는 데 쓴다)."""
+    while True:
+        seed = (seed * 214013 + 2531011) & 0xFFFFFFFF
+        yield (seed >> 16) & 0x7FFF
+
+
+def _distdoc_key(payload: bytes) -> bytes:
+    """배포용 문서 첫 기록(256바이트)에서 AES 열쇠 16바이트를 꺼낸다(한글 문서 공개 규격)."""
+    if len(payload) != 256:
+        raise ReadError("배포용 한글 문서의 머리 정보가 잘못되었습니다.")
+    data = bytearray(payload)
+    seed = struct.unpack_from("<I", data, 0)[0]
+    rnd = _msvc_rand(seed)
+    key = n = 0
+    for i in range(256):
+        if n == 0:
+            key = next(rnd) & 0xFF
+            n = (next(rnd) & 0xF) + 1
+        if i >= 4:
+            data[i] ^= key
+        n -= 1
+    off = 4 + (seed & 0xF)
+    return bytes(data[off:off + 16])
+
+
+def _distdoc_decrypt(raw: bytes) -> bytes:
+    """배포용(읽기 전용) 문서의 ViewText 구역: 첫 기록에서 열쇠를 얻고 나머지를 AES-128(ECB)로 푼다."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    if len(raw) < 4 + 256:
+        raise ReadError("배포용 한글 문서가 손상되었습니다.")
+    hdr = struct.unpack_from("<I", raw, 0)[0]
+    tag, size = hdr & 0x3FF, (hdr >> 20) & 0xFFF
+    if tag != HWPTAG_DISTRIBUTE_DOC_DATA or size != 256:
+        raise ReadError("배포용 한글 문서의 머리 정보가 잘못되었습니다.")
+    key = _distdoc_key(raw[4:260])
+    tail = raw[260:]
+    tail = tail[: len(tail) - len(tail) % 16]
+    d = Cipher(algorithms.AES(key), modes.ECB()).decryptor()
+    return d.update(tail) + d.finalize()
+
+
 def _inflate(raw: bytes) -> bytes:
     d = zlib.decompressobj(-15)
     out = d.decompress(raw, MAX_INNER)
@@ -322,25 +483,39 @@ def read_hwp(data: bytes) -> list[Part]:
         props = struct.unpack_from("<I", ole.openstream("FileHeader").read(), 36)[0]
         if props & 0x2:
             raise ReadError("암호가 걸린 한글 문서는 읽을 수 없습니다.")
+        dist = bool(props & 0x4)          # 배포용(읽기 전용) 문서: 본문이 ViewText 에 암호화되어 있다
+        store = "ViewText" if dist else "BodyText"
         sections = sorted(
-            (e for e in ole.listdir() if len(e) == 2 and e[0] == "BodyText" and e[1].startswith("Section")),
+            (e for e in ole.listdir() if len(e) == 2 and e[0] == store and e[1].startswith("Section")),
             key=lambda e: int(e[1][7:] or 0),
         )
-        if props & 0x4 or not sections:
-            raise ReadError("배포용(읽기 전용) 한글 문서는 읽을 수 없습니다.")
+        if not sections:
+            raise ReadError("한글 문서에서 본문을 찾지 못했습니다.")
         lines: list[str] = []
         for entry in sections:
             raw = ole.openstream(entry).read()
+            if dist:
+                try:
+                    raw = _distdoc_decrypt(raw)
+                except ReadError:
+                    raise
+                except Exception:
+                    raise ReadError("배포용 한글 문서를 풀지 못했습니다.") from None
             if props & 0x1:
-                raw = _inflate(raw)
+                try:
+                    raw = _inflate(raw)
+                except zlib.error:
+                    raise ReadError("한글 문서 본문이 손상되었습니다.") from None
             pos = 0
             while pos + 4 <= len(raw):
                 hdr = struct.unpack_from("<I", raw, pos)[0]
                 tag, size = hdr & 0x3FF, (hdr >> 20) & 0xFFF
                 pos += 4
                 if size == 0xFFF:
-                    size = struct.unpack_from("<I", raw, pos)[0]
+                    size = struct.unpack_from("<I", raw, pos)[0] if pos + 4 <= len(raw) else 0
                     pos += 4
+                if pos + size > len(raw):
+                    break               # 끝의 남는 바이트(배포용 문서의 덧붙임 등)
                 if tag == HWPTAG_PARA_TEXT:
                     t = _hwp_para_text(raw[pos:pos + size])
                     if t:

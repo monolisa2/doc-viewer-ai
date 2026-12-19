@@ -179,27 +179,32 @@ class Searcher:
             out[i:i + BLOCK] = self._mat[i:min(i + BLOCK, self._n)].astype(np.float32) @ qv
         return out
 
-    def _keyword(self, terms: list[str]) -> dict[int, float]:
-        """조각 id → 키워드 점수(낱말마다 드물수록 높게)."""
+    def _keyword(self, terms: list[str]) -> tuple[dict[int, float], dict[int, set], dict[str, int]]:
+        """(조각 id → 키워드 점수(낱말마다 드물수록 높게), 조각 id → 그 조각에 든 낱말들, 낱말 → 든 조각 수).
+        뒤의 둘은 AI 에게 줄 조각을 고를 때 쓴다."""
         if not terms:
-            return {}
+            return {}, {}, {}
         if time.time() - self._total[0] > 20:
             self._total = (time.time(), max(self.store.q("SELECT count(*) AS n FROM chunks")[0]["n"], 1))
         total = self._total[1]
         scores: dict[int, float] = {}
+        has: dict[int, set] = {}
+        df: dict[str, int] = {}
         for t in terms:
             if len(t) >= 3:
                 rows = self.store.q(
                     "SELECT rowid AS id, flat FROM chunks_fts WHERE chunks_fts MATCH ? LIMIT 2000", ('"' + t.replace('"', '""') + '"',))
             else:
                 rows = self.store.q("SELECT id, flat FROM chunks WHERE flat LIKE ? LIMIT 2000", (f"%{t}%",))
+            df[t] = len(rows)
             if not rows:
                 continue
             idf = math.log(1 + total / len(rows))
             for r in rows:
                 tf = r["flat"].count(t)
                 scores[r["id"]] = scores.get(r["id"], 0) + (1 + math.log(max(tf, 1))) * idf
-        return scores
+                has.setdefault(r["id"], set()).add(t)
+        return scores, has, df
 
     def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0, chunks: int = 0) -> dict:
         t0 = time.time()
@@ -219,8 +224,11 @@ class Searcher:
             top = np.argpartition(-sims, k - 1)[:k]
             vec_scores = {int(self._ids[i]): float(sims[i]) for i in top if sims[i] > 0.2}
 
-        kw = self._keyword(flat_terms)
+        kw, kw_has, kw_df = self._keyword(flat_terms)
         kw_max = max(kw.values(), default=0) or 1
+        # 드문 낱말(사람 이름·고유한 말): 그 낱말이 든 조각은 점수가 낮아도 버리지 않는다
+        total = self._total[1]
+        rare = {t for t, n in kw_df.items() if 0 < n <= max(40, total * 0.02)}
 
         # 섞기: 뜻 유사도(0~1) 0.6 + 키워드(최고점 기준 0~1) 0.4. 키워드만 있는 조각은 유사도를 따로 계산.
         cand = set(vec_scores) | set(kw)
@@ -245,9 +253,10 @@ class Searcher:
             k = kw.get(cid, 0.0) / kw_max
             # 모델이 없거나, 아직 뜻 벡터가 안 붙은 조각이면 낱말 점수만으로
             score = 0.6 * v + 0.4 * k if (qv is not None and m["has"]) else k * (0.8 if qv is not None else 1.0)
-            if score < 0.25:
+            anchored = bool(rare & kw_has.get(cid, set()))
+            if score < 0.25 and not anchored:
                 continue
-            hits.append(Hit(cid, m["file_id"], score, v, k))
+            hits.append(Hit(cid, m["file_id"], max(score, 0.25) if anchored else score, v, k))
         hits.sort(key=lambda h: -h.score)
 
         # 파일별로 묶기
@@ -273,8 +282,24 @@ class Searcher:
         summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
         res = self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)
         if chunks:      # AI 에게 줄 조각: 글 전체와 위치
-            res["chunks"] = [{"file_id": h.file_id, "name": meta[h.chunk_id]["name"], "loc": meta[h.chunk_id]["loc"], "text": meta[h.chunk_id]["text"]} for h in hits[:chunks]]
+            res["chunks"] = [{"file_id": h.file_id, "name": meta[h.chunk_id]["name"], "loc": meta[h.chunk_id]["loc"], "text": meta[h.chunk_id]["text"]}
+                             for h in self._for_ai(hits, kw_has, rare, flat_terms, chunks)]
         return res
+
+    @staticmethod
+    def _for_ai(hits: list[Hit], has: dict, rare: set, terms: list[str], n: int) -> list[Hit]:
+        """AI 에게 줄 조각 고르기. 질문의 드문 낱말(사람 이름 등)이 든 조각이 있으면 그것부터, 질문 낱말을 많이 담은
+        순서로 준다. 뜻만 비슷하고 그 낱말이 없는 조각(다른 사람의 문서 등)은 자리가 남을 때만 조금 붙인다."""
+        if not rare:
+            return hits[:n]
+        anchored = [h for h in hits if rare & has.get(h.chunk_id, set())]
+        if not anchored:
+            return hits[:n]
+        anchored.sort(key=lambda h: (-len(rare & has.get(h.chunk_id, set())), -len(set(terms) & has.get(h.chunk_id, set())), -h.score))
+        pick = anchored[:n]
+        others = [h for h in hits if h not in pick]
+        room = n - len(pick) if len(pick) < 3 else min(2, n - len(pick))
+        return pick + others[:max(room, 0)]
 
     def _summary(self, query, qv, terms, hits, meta) -> list[dict]:
         """상위 조각의 문장 중 질문과 가장 가까운 문장을 골라 출처와 함께 돌려준다(뽑아 요약)."""
