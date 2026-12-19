@@ -29,6 +29,14 @@ SYSTEM = """당신은 사용자의 PC에 있는 문서를 찾아 주는 비서 '
 - 도구가 만든 파일은 이름만 말합니다(화면이 카드로 보여 줍니다). 원본 파일은 바뀌지 않습니다. 파일을 지우거나 고치는 일은 할 수 없다고 답합니다.
 - 인사나 사용법 질문처럼 문서와 관계없는 말에는 도구 없이 짧게 답합니다."""
 
+# 빠른 길: 문서 질문이면 모아가 먼저 찾아 두고 AI 에게 한 번만 묻는다(왕복 2~3번 → 1번).
+GREET = re.compile(r"^\s*(안녕|하이|ㅎㅇ|hi\b|hello|고마|감사|반가|수고|사용법|도움말|너는|넌 누구|뭐 할 수)", re.I)
+ACT = re.compile(r"바꿔|바꾸|변환|뽑아|추출|저장|그림으로|이미지로|합쳐|합치|압축|묶어|zip|열어|위치|폴더|pdf로|PDF로|이름으로 찾", re.I)
+FAST = """
+
+이번 질문은 모아가 먼저 문서에서 찾아 둔 자료를 질문 아래 [모아가 찾아 둔 자료]에 붙였습니다. 도구 없이 이 자료로만 답합니다.
+자료에 답이 없으면 "색인된 문서에서 찾지 못했습니다"라고만 답합니다(그러면 모아가 더 찾아봅니다)."""
+
 _S = {"type": "string"}
 _I = {"type": "integer"}
 _IDS = {"type": "array", "items": {"type": "integer"}, "description": "file_id 목록"}
@@ -167,9 +175,35 @@ class Agent:
         used, answer, error = 0, "", None
         try:
             cfg, key = self._cfg()
-            for _ in range(MAX_CALLS + 3):
+            system = SYSTEM + f"\n\n오늘은 {time.strftime('%Y-%m-%d')}입니다."
+            if not GREET.match(text):
+                # 먼저 찾아 둔다. 이어지는 질문("그 사람 입사일은?")은 앞 질문과 묶어 찾는다.
+                prev = next((c for r, c in reversed(history) if r == "user"), "")
+                q = f"{prev} {text}"[-300:] if prev and len(text) < 40 else text
+                lv["steps"].append(STEP["search_documents"])
+                used += 1
+                found = self._call(ctx, "search_documents", {"query": q})
+                cid = "p" + secrets.token_hex(4)
+                pre = [{"role": "assistant", "content": "", "tool_calls": [{"id": cid, "name": "search_documents", "args": {"query": q}}]},
+                       {"role": "tool", "tool_call_id": cid, "name": "search_documents", "content": found}]
+                if "본문에서 찾은 발췌문은 없습니다" in found and (m := re.search(r"file_id=(\d+)", found)):
+                    # 본문엔 없고 이름만 맞는 파일 → 첫 파일을 미리 읽어 둔다
+                    lv["steps"].append(STEP["read_pages"])
+                    used += 1
+                    cid2 = "p" + secrets.token_hex(4)
+                    read = self._call(ctx, "read_pages", {"file_id": int(m.group(1))})
+                    pre += [{"role": "assistant", "content": "", "tool_calls": [{"id": cid2, "name": "read_pages", "args": {"file_id": int(m.group(1))}}]},
+                            {"role": "tool", "tool_call_id": cid2, "name": "read_pages", "content": read}]
+                    found += "\n\n" + read
+                if not ACT.search(text):
+                    lv["steps"].append("답을 쓰는 중")
+                    r = llm.chat(cfg, key, system + FAST, msgs[:-1] + [{"role": "user", "content": f"{text}\n\n[모아가 찾아 둔 자료]\n{found[:24000]}"}], [])
+                    if (r["text"] or "").strip() and "찾지 못했" not in r["text"]:
+                        answer = r["text"]
+                msgs += pre
+            for _ in range(0 if answer else MAX_CALLS + 3):
                 lv["steps"].append("생각하는 중") if not lv["steps"] or lv["steps"][-1] != "생각하는 중" else None
-                r = llm.chat(cfg, key, SYSTEM, msgs, TOOLS if used < MAX_CALLS else [])
+                r = llm.chat(cfg, key, system, msgs, TOOLS if used < MAX_CALLS else [])
                 msgs.append(r["assistant"])
                 if not r["calls"]:
                     answer = r["text"]

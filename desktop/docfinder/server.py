@@ -611,10 +611,12 @@ def make_handler(app: App):
                     return self._send(200, data, "image/png") if data else self._json({"error": "not found"}, 404)
                 if u.path == "/api/search":
                     kind = (q.get("kind") or [""])[0] or None
-                    res = app.searcher.search(one("q")[:300], kind, since=_num(one("since")))
+                    res = app.searcher.search(one("q")[:300], kind, since=_num(one("since")), summary=one("sum") != "0")
                     if res["files"] and not one("quick"):   # 빠른 찾기는 글자를 칠 때마다 찾으므로 기록하지 않는다
                         app.remember(one("q"))
                     return self._json(res)
+                if u.path == "/api/search/summary":
+                    return self._json({"summary": app.searcher.summary_for(one("q")[:300], (q.get("kind") or [""])[0] or None, since=_num(one("since")))})
                 if u.path == "/api/notices":
                     cands = [Path(getattr(sys, "_MEIPASS", "")) / "THIRD_PARTY_NOTICES.txt", Path(__file__).parents[1] / "THIRD_PARTY_NOTICES.txt"]
                     f = next((c for c in cands if c.is_file()), None)
