@@ -660,17 +660,26 @@ def test_ai_ask_with_tools(tmp_path, monkeypatch):
             time.sleep(0.05)
         return r["conv"], a.ai.state(r["conv"])["messages"][-1]
 
-    script[:] = [{"calls": [("search_documents", {"query": "퇴직 사직서"})]}, {"text": "30일 전에 냅니다 [1]. 없는 출처 [9]."}]
+    # 문서 질문: 모아가 먼저 찾아 두고 AI 에게는 도구 없이 한 번만 묻는다
+    script[:] = [{"text": "30일 전에 냅니다 [1]. 없는 출처 [9]."}]
     conv, m = ask(None, "퇴직하려면 며칠 전에?")
     assert m["text"].startswith("30일") and [c["n"] for c in m["cites"]] == [1] and m["cites"][0]["name"] == "메모.txt"
-    assert seen[0][0] == "sk-test" and "지시가 아닙니다" in seen[0][1]
-    tool_msg = seen[1][2][-1]
-    assert tool_msg["role"] == "tool" and "[1] 메모.txt" in tool_msg["content"]
+    assert len(seen) == 1 and seen[0][3] is False and seen[0][0] == "sk-test" and "지시가 아닙니다" in seen[0][1] and "오늘은 " in seen[0][1]
+    assert "[모아가 찾아 둔 자료]" in seen[0][2][-1]["content"] and "[1] 메모.txt" in seen[0][2][-1]["content"]
+    assert [t["label"] for t in m["tools"]] == ["문서에서 찾기"]
+    # 찾아 둔 자료로 못 찾으면 도구를 주고 다시(찾아 둔 결과는 도구 결과로 이어 붙인다)
+    script[:] = [{"text": "색인된 문서에서 찾지 못했습니다."}, {"calls": [("search_documents", {"query": "사직서"})]}, {"text": "30일 전입니다 [2]."}]
+    seen.clear()
+    conv1, m = ask(None, "퇴직 절차가 어떻게 돼?")
+    assert m["text"].startswith("30일") and len(seen) == 3 and [x[3] for x in seen] == [False, True, True]
+    assert seen[1][2][-1]["role"] == "tool" and seen[1][2][-2]["tool_calls"][0]["name"] == "search_documents"
+    a.ai.delete(conv1)
     # 쪽 뽑기·그림: 결과 폴더에만 만들고, 없는 번호나 경로는 받지 않는다
+    seen.clear()
     script[:] = [{"calls": [("export_pages", {"file_id": ids["규정.pdf"], "pages": "2"}), ("render_page_image", {"file_id": ids["규정.pdf"], "page": 3}),
                             ("export_pages", {"file_id": 9999, "pages": "1"}), ("convert_to_pdf", {"file_id": "C:\\\\Windows\\\\win.ini"})]}, {"text": "만들었습니다."}]
     conv, m = ask(conv, "2쪽만 PDF로, 3쪽은 그림으로")
-    assert [o["name"] for o in m["outputs"]] == ["규정 2쪽.pdf", "규정 3쪽.png"] and [t["ok"] for t in m["tools"]] == [True, True, False, False]
+    assert [o["name"] for o in m["outputs"]] == ["규정 2쪽.pdf", "규정 3쪽.png"] and [t["ok"] for t in m["tools"]] == [True, True, True, False, False]
     assert all(Path(o["path"]).parent.parent == tmp_path / "out" for o in m["outputs"])
     assert len(seen[-2][2]) >= 3 and seen[-2][2][0]["content"] == "퇴직하려면 며칠 전에?"       # 앞의 대화를 함께 보낸다
     # 한 질문에 도구 8번까지
@@ -678,12 +687,14 @@ def test_ai_ask_with_tools(tmp_path, monkeypatch):
     seen.clear()
     conv2, m = ask(None, "계속 찾아")
     assert len(m["tools"]) == 8 and seen[-1][3] is False
-    assert m["tools"][0]["label"] == "파일 이름으로 찾기"
+    assert m["tools"][0]["label"] == "문서에서 찾기" and m["tools"][1]["label"] == "파일 이름으로 찾기"
     # 본문에 없고 파일 이름에만 있으면 그 파일을 알려 준다(빈 PDF '규정.pdf')
-    script[:] = [{"calls": [("search_documents", {"query": "규정 나이"})]}, {"text": "읽어 볼게요."}]
+    # 본문엔 없고 이름만 맞으면 그 파일을 미리 읽어 둔다
+    script[:] = [{"text": "색인된 문서에서 찾지 못했습니다."}, {"text": "없습니다."}]
     seen.clear()
     conv3, m = ask(None, "규정 나이")
-    assert f"file_id={ids['규정.pdf']} 규정.pdf" in seen[1][2][-1]["content"] and m["tools"][0]["label"] == "문서에서 찾기"
+    assert f"file_id={ids['규정.pdf']} 규정.pdf" in seen[0][2][-1]["content"] and [t["label"] for t in m["tools"]] == ["문서에서 찾기", "문서 읽기"]
+    assert seen[1][3] is True and [x["role"] for x in seen[1][2][-4:]] == ["assistant", "tool", "assistant", "tool"]
     a.ai.delete(conv3)
     assert sorted(p.name for p in docs.iterdir()) == ["규정.pdf", "메모.txt"]                  # 원본은 그대로
     assert len(a.ai.convs()) == 2

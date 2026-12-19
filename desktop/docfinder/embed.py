@@ -23,16 +23,22 @@ class Embedder:
         opts = ort.SessionOptions()
         opts.enable_cpu_mem_arena = False   # 메모리를 쥐고 있지 않게(속도는 같고 수백 MB 덜 쓴다)
         import os
-        opts.intra_op_num_threads = max(2, min(4, (os.cpu_count() or 4) // 2))  # 색인 중에도 PC가 느려지지 않게 코어의 절반까지만
+        # 처음 색인을 빨리 끝내되, 다른 일에 쓸 코어 2개는 남긴다(4코어 2개, 6코어 4개, 8코어 이상 6개)
+        opts.intra_op_num_threads = max(2, min(6, (os.cpu_count() or 4) - 2))
         self.sess = ort.InferenceSession(str(model_dir / "model_quantized.onnx"), opts, providers=["CPUExecutionProvider"])
         self.inputs = {i.name for i in self.sess.get_inputs()}
         self.lock = threading.Lock()
 
     def encode(self, texts: list[str], kind: str = "passage", batch: int = 8) -> np.ndarray:
         prefix = "query: " if kind == "query" else "passage: "
-        texts = [prefix + t for t in texts]
         if not texts:
             return np.zeros((0, DIM), np.float32)
+        # 같은 글(표의 머리글처럼 되풀이되는 조각)은 한 번만 계산한다
+        uniq = list(dict.fromkeys(texts))
+        if len(uniq) < len(texts):
+            at = {t: i for i, t in enumerate(uniq)}
+            return self.encode(uniq, kind, batch)[[at[t] for t in texts]]
+        texts = [prefix + t for t in texts]
         # 길이가 비슷한 글끼리 묶어 계산한다(짧은 글이 긴 글 길이만큼 빈칸을 채우느라 느려지지 않게).
         encs = self.tok.encode_batch(texts)
         order = sorted(range(len(encs)), key=lambda i: sum(encs[i].attention_mask))

@@ -206,7 +206,7 @@ class Searcher:
                 has.setdefault(r["id"], set()).add(t)
         return scores, has, df
 
-    def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0, chunks: int = 0) -> dict:
+    def search(self, query: str, kind: str | None = None, limit_files: int = 20, since: float = 0, chunks: int = 0, summary: bool = True) -> dict:
         t0 = time.time()
         kinds = KIND_GROUPS.get(kind or "") or ({kind} if kind else None)
         query = query.strip()
@@ -279,7 +279,11 @@ class Searcher:
         for f in ranked:
             f["fav"] = f["path"] in favs
 
-        summary = self._summary(query, qv, terms, hits[:10], meta) if hits else []
+        # 정리 문장(찾기 시간의 대부분)은 화면이 결과를 먼저 그린 뒤 따로 받아 간다(summary_for). AI 에게는 필요 없다.
+        if hits and not summary and not chunks:
+            with self._lock:
+                self._later = ((query, kind, since), qv, terms, hits[:10], {h.chunk_id: meta[h.chunk_id] for h in hits[:10]})
+        summary = self._summary(query, qv, terms, hits[:10], meta) if hits and summary and not chunks else []
         res = self._result(query, terms, ranked, summary, self._name_hits(flat_terms, kinds, since), t0)
         if chunks:      # AI 에게 줄 조각: 글 전체와 위치
             res["chunks"] = [{"file_id": h.file_id, "name": meta[h.chunk_id]["name"], "loc": meta[h.chunk_id]["loc"], "text": meta[h.chunk_id]["text"]}
@@ -300,6 +304,16 @@ class Searcher:
         others = [h for h in hits if h not in pick]
         room = n - len(pick) if len(pick) < 3 else min(2, n - len(pick))
         return pick + others[:max(room, 0)]
+
+    def summary_for(self, query: str, kind: str | None = None, since: float = 0) -> list[dict]:
+        """search(..., summary=False) 바로 뒤에 부른다. 같은 질문이면 찾아 둔 조각으로 정리 문장만 고른다."""
+        query = query.strip()
+        with self._lock:
+            later = getattr(self, "_later", None)
+        if later and later[0] == (query, kind, since):
+            _, qv, terms, hits, meta = later
+            return self._summary(query, qv, terms, hits, meta)
+        return self.search(query, kind, since=since)["summary"]
 
     def _summary(self, query, qv, terms, hits, meta) -> list[dict]:
         """상위 조각의 문장 중 질문과 가장 가까운 문장을 골라 출처와 함께 돌려준다(뽑아 요약)."""

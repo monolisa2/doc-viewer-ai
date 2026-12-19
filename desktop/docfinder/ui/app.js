@@ -117,10 +117,13 @@
       if (mine === seq) renderNames(q, r.files || []);
       return;
     }
-    const [r, n] = await Promise.all([api(`/api/search?q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}&since=${state.days ? Math.floor(Date.now() / 1000) - state.days * 86400 : 0}`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
+    const args = `q=${encodeURIComponent(q)}&kind=${encodeURIComponent(state.kind)}&since=${state.days ? Math.floor(Date.now() / 1000) - state.days * 86400 : 0}`;
+    const [r, n] = await Promise.all([api(`/api/search?${args}&sum=0`), api(`/api/notes?q=${encodeURIComponent(q)}`)]);
     if (mine !== seq) return; // 더 새 검색이 있으면 버린다
     state.terms = r.terms || [];
     render(r);
+    // 정리 문장은 파일 목록을 먼저 보여 준 뒤 채운다(찾기 시간의 대부분이 여기라서)
+    if ((r.files || []).length) api(`/api/search/summary?${args}`).then((s) => { if (mine === seq) renderSummary(r, s.summary || []); }).catch(() => {});
     const nl = $("noteHitList"); nl.innerHTML = "";
     (n.notes || []).slice(0, 5).forEach((x) => {
       const el = document.createElement("div"); el.className = "name-hit card";
@@ -151,17 +154,21 @@
   }
 
   function render(r) {
-    // 정리
+    renderSummary(r, r.summary || []);
+    renderFiles(r);
+  }
+  function renderSummary(r, summary) {
     const sl = $("summaryList"); sl.innerHTML = "";
-    (r.summary || []).forEach((s, i) => {
+    summary.forEach((s, i) => {
       const li = document.createElement("li");
       li.innerHTML = `<span class="num">${i + 1}</span><div><div class="s-text">${highlight(s.text, state.terms)}</div>
         <div class="s-src">${badge((s.name.split(".").pop() || "").toLowerCase())}<span>${esc(s.name)}</span>${s.loc ? `<span class="loc">${esc(s.loc)}</span>` : ""}</div></div>`;
       li.addEventListener("click", () => { const f = (r.files || []).find((x) => x.path === s.path); if (f) openPreview(f, s.text); });
       sl.appendChild(li);
     });
-    $("summary").hidden = !(r.summary || []).length;
-
+    $("summary").hidden = !summary.length;
+  }
+  function renderFiles(r) {
     // 파일 목록
     const list = $("fileList"); list.innerHTML = "";
     if (!(r.files || []).length) {
