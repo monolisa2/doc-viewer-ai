@@ -369,13 +369,81 @@ DeepSeek 키는 없어도 됩니다.
     if (onHub()) await pushOne(n).catch(() => {});
     return n;
   }
+  // 앱이 녹음한(공유로 받은) 파일을 가져온다. 새 앱은 다리(recRead)로 조금씩 받고(서비스 워커·네트워크를 거치지 않음), 예전 앱은 주소로.
+  async function nativeBlob(id) {
+    let blob;
+    if (N.recRead) {
+      const size = +N.recSize(id), parts = [], STEP = 2 << 20;
+      if (!(size > 0)) throw new Error("녹음 파일이 없습니다.");
+      for (let off = 0; off < size; off += STEP) {
+        const s = String(N.recRead(id, off, STEP) || ""); if (!s) throw new Error("녹음 파일을 읽지 못했습니다.");
+        const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        parts.push(u); if (parts.length % 8 === 0) await new Promise((ok) => setTimeout(ok));
+      }
+      blob = new Blob(parts);
+      if (blob.size !== size) throw new Error("녹음 파일을 다 읽지 못했습니다.");
+    } else {
+      const r = await fetch(`/__native/rec/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (!r.ok || !/^audio\//.test(r.headers.get("Content-Type") || "")) throw new Error("녹음 파일을 가져오지 못했습니다.");
+      blob = await r.blob();
+    }
+    return new Blob([blob], { type: await sniff(blob) });
+  }
+  async function sniff(blob) {
+    const h = new Uint8Array(await blob.slice(0, 12).arrayBuffer()), t = String.fromCharCode(...h);
+    if (h[0] === 0xff && (h[1] & 0xf6) === 0xf0) return "audio/aac";
+    if (t.startsWith("RIFF")) return "audio/wav";
+    if (t.startsWith("OggS")) return "audio/ogg";
+    if (t.startsWith("ID3") || (h[0] === 0xff && (h[1] & 0xe0) === 0xe0)) return "audio/mpeg";
+    if (t.startsWith("\x1aE\xdf\xa3")) return "audio/webm";
+    return "audio/mp4";
+  }
+  // 앱이 녹음 중에 꺼졌거나 파일을 못 가져왔을 때 전화기에 남은 녹음을 메모로 살린다.
+  async function rescue() {
+    if (!N?.recLeft) return;
+    let list = []; try { list = JSON.parse(String(N.recLeft() || "[]")); } catch { return; }
+    if (!list.length) return;
+    const have = new Set((await store.all()).map((x) => x.nid).filter(Boolean));
+    let saved = 0;
+    for (const f of list) {
+      if (have.has(f.id)) { try { N.recDone(f.id); } catch { /* 없음 */ } continue; }
+      if (Date.now() - f.mtime < 120000) continue;            // 방금 쓴 파일(공유 받는 중 등)은 건드리지 않는다
+      try { const audio = await nativeBlob(f.id); await create({ title: `녹음 ${stamp(f.mtime)} (살린 녹음)`, kind: "rec", audio, nid: f.id, created: f.mtime }, false); N.recDone(f.id); saved++; }
+      catch { /* 다음에 다시 */ }
+    }
+    if (saved) { toast(`끊겼던 녹음 ${saved}개를 메모로 살렸어요.`); list(); }
+  }
+  // 받아쓸 소리. AAC(ADTS)면 프레임 경계로 잘라 조금씩 푼다(몇 시간짜리도 전화기 메모리에 무리가 없게). 다른 형식은 통째로.
+  const RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+  async function pcmPlan(blob) {
+    const h = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    if (h[0] === 0xff && (h[1] & 0xf6) === 0xf0) {
+      // 프레임 머리만 4MB씩 읽어 경계를 적는다(파일 전체를 메모리에 올리지 않는다)
+      const size = blob.size, offs = []; let sr = 0, p = 0, buf = new Uint8Array(0), at = 0;
+      while (p + 7 <= size) {
+        if (p + 7 > at + buf.length) { at = p; buf = new Uint8Array(await blob.slice(p, Math.min(size, p + (4 << 20))).arrayBuffer()); }
+        const q = p - at;
+        if (!(buf[q] === 0xff && (buf[q + 1] & 0xf6) === 0xf0)) break;
+        const len = ((buf[q + 3] & 3) << 11) | (buf[q + 4] << 3) | (buf[q + 5] >> 5);
+        if (len < 7 || p + len > size) break;                 // 앱이 꺼지며 반쯤 쓴 마지막 프레임은 버린다
+        sr = sr || RATES[(buf[q + 2] >> 2) & 15] || 0; offs.push(p); p += len;
+      }
+      if (sr && offs.length) {
+        offs.push(p);
+        const F = 1024 / sr, frames = offs.length - 1;
+        return { secs: frames * F, seg: (a, b) => { const i = Math.max(0, Math.floor(a / F)), j = Math.min(frames, Math.ceil(b / F)); return j > i ? decode(blob.slice(offs[i], offs[j])) : new Float32Array(0); } };
+      }
+    }
+    const all = await decode(blob);
+    return { secs: all.length / 16000, seg: async (a, b) => all.subarray(Math.round(a * 16000), Math.round(b * 16000)) };
+  }
   async function recStop() {
     rec.on = false; clearInterval(rec.timer); cancelAnimationFrame(rec.raf); clearTimeout(rec.raf);
     let blob, secs = (Date.now() - rec.t0) / 1000, nid = null;
     if (rec.native) {
       const info = JSON.parse(String(N.recStop() || "{}"));
-      try { if (!info.id) throw new Error(); const r = await fetch(`/__native/rec/${info.id}`); if (!r.ok) throw new Error(); blob = await r.blob(); blob = new Blob([blob], { type: "audio/mp4" }); nid = info.id; if (info.secs) secs = info.secs; }
-      catch { $("recErr").hidden = false; $("recErr").textContent = "녹음 파일을 가져오지 못했습니다."; }
+      try { if (!info.id) throw new Error(); blob = await nativeBlob(info.id); nid = info.id; if (info.secs) secs = info.secs; }
+      catch { $("recErr").hidden = false; $("recErr").textContent = "녹음 파일을 바로 가져오지 못했습니다.\n녹음은 전화기에 남아 있어요. 앱을 닫았다 다시 열면 메모로 살려 둡니다."; }
     } else {
       try { rec.sr && rec.sr.stop(); } catch { /* 이미 멈춤 */ }
       try { rec.lock && rec.lock.release(); } catch { /* 없음 */ }
@@ -391,7 +459,7 @@ DeepSeek 키는 없어도 됩니다.
     const live = rec.fin.trim();
     const hubOn = onHub();
     if (!blob) return;
-    await create({ title: `녹음 ${stamp(rec.t0)}`, body: hubOn ? "" : live, kind: "rec", audio: blob, secs, marks: rec.marks || [], auto: hubOn && autoMin() ? "minutes" : null });
+    await create({ title: `녹음 ${stamp(rec.t0)}`, body: hubOn ? "" : live, kind: "rec", audio: blob, secs, nid, marks: rec.marks || [], auto: hubOn && autoMin() ? "minutes" : null });
     if (nid) try { N.recDone(nid); } catch { /* 앱이 나중에 정리 */ }
     if (hubOn) transcribe();
     else if (live) $("nState").textContent = `${clock(secs)} 녹음했어요.\n바로 받아쓴 글이에요.\n더 정확하게 하려면 ‘다시 받아쓰기’를 누르세요.`;
@@ -413,14 +481,13 @@ DeepSeek 키는 없어도 됩니다.
     $("sttText").textContent = onHub() ? "모아 허브에서 받아씁니다.\n1시간 회의도 몇 분이면 돼요." : sttReady() ? "전화기 안에서 받아씁니다.\n소리는 밖으로 나가지 않아요." : `처음 한 번 받아쓰기 모델(약 ${sttSize() === "small" ? "250" : "80"}MB)을 내려받습니다.\n와이파이에서 하세요.`;
   }
   async function decode(blob) {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    const ac = new Ctx({ sampleRate: 16000 });
-    try {
-      const b = await ac.decodeAudioData(await blob.arrayBuffer());
-      const out = new Float32Array(b.length);
-      for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / b.numberOfChannels; }
-      return out;
-    } finally { ac.close(); }
+    // 오프라인 문맥: 소리 장치를 열지 않고 16kHz 로 풀어 준다
+    const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const b = await new Off(1, 1, 16000).decodeAudioData(await blob.arrayBuffer());
+    if (b.numberOfChannels === 1) return b.getChannelData(0);
+    const out = new Float32Array(b.length);
+    for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / b.numberOfChannels; }
+    return out;
   }
   async function transcribe() {
     if (!cur?.audio || sttBusy) return;
@@ -590,20 +657,26 @@ DeepSeek 키는 없어도 됩니다.
     try {
       ui("허브에 올리는 중…", null);
       let n = await store.get(id); await pushOne(n);
-      const audio = await decode(n.audio);
-      if (audio.length < 8000) throw new Error("녹음이 너무 짧아요.");
-      const CH = 25 * 16000, total = Math.ceil(audio.length / CH), texts = [], idxs = [...Array(total).keys()];
-      let done = 0, last = null;
+      ui("녹음을 읽는 중…", null);
+      const plan = await pcmPlan(n.audio);
+      if (plan.secs < 0.5) throw new Error("녹음이 너무 짧아요.");
+      const CH = 25 * 16000, total = Math.ceil(plan.secs / 25), texts = [], GROUP = 12;
+      let done = 0, last = null, pcm = null, g0 = 0, idxs = [];
       const one = async (i) => {
-        const part = audio.subarray(i * CH, (i + 1) * CH); let s = 0; for (let k = 0; k < part.length; k += 4) s += part[k] * part[k];
-        const loud = Math.sqrt(s / (part.length / 4)) > 0.004;
-        const d = await api(`/api/notes/${n.uid}/stt?idx=${i}&total=${total}&start=${i * 25}`, { body: loud ? await b64of(wav(part)) : "", headers: { "Content-Type": "text/plain" } });
+        const part = pcm.subarray((i - g0) * CH, (i - g0 + 1) * CH); let s = 0; for (let k = 0; k < part.length; k += 4) s += part[k] * part[k];
+        const loud = part.length > 1600 && Math.sqrt(s / (part.length / 4)) > 0.004;
+        const d = await api(`/api/notes/${n.uid}/stt?idx=${i}&total=${total}&start=${i * 25}`, { method: "POST", body: loud ? await b64of(wav(part)) : "", headers: { "Content-Type": "text/plain" } });
         texts[i] = d.text ? `[${clock(i * 25)}] ${d.text}` : ""; done++; if (d.done) last = d.note;
         ui(`허브에서 받아쓰는 중 ${Math.round((done / total) * 100)}%`, (done / total) * 100);
         if (cur?.id === id) $("nBody").value = texts.filter(Boolean).join("\n");
       };
       const lane = async () => { while (idxs.length) await one(idxs.shift()); };
-      await Promise.all([lane(), lane(), lane()]);
+      for (g0 = 0; g0 < total; g0 += GROUP) {       // 5분씩 풀어서 25초 조각으로 보낸다
+        const hi = Math.min(total, g0 + GROUP);
+        pcm = await plan.seg(g0 * 25, hi * 25); idxs = [...Array(hi - g0).keys()].map((k) => g0 + k);
+        await Promise.all([lane(), lane(), lane()]);
+      }
+      pcm = null;
       if (last) await merge(last);
       await markNote(id);
       n = await store.get(id);
@@ -838,11 +911,12 @@ DeepSeek 키는 없어도 됩니다.
   window.moaRec = () => { if (rec.on) return; if (locked) { pendingRec = true; return; } view("vHome"); recStart(); };
   // 앱이 다시 그려졌는데 앱은 아직 녹음 중이면 이어서 보여 준다
   if (N) { try { const st = JSON.parse(String(N.recState() || "{}")); if (st.on) { rec.native = true; rec.on = true; rec.t0 = st.t0 || Date.now(); rec.loud = 9; rec.marks = []; recUi(); nativeMeter(); } } catch { /* 없음 */ } }
+  if (N) setTimeout(() => rescue().catch(() => {}), 1500);
   // 안드로이드 뒤로 가기: 메모·설정에서는 목록으로
   window.moaBack = () => { if (shown === "vNote") { $("back").click(); return true; } if (shown === "vSet") { $("setBack").click(); return true; } return false; };
   // 앱이 '공유 → 모아'로 받은 녹음
   window.moaShared = async (id, name) => {
-    try { const r = await fetch(`/__native/rec/${id}`); const blob = await r.blob(); await create({ title: String(name || "공유한 녹음").replace(/\.[^.]+$/, ""), kind: "rec", audio: blob, auto: onHub() && autoMin() ? "minutes" : null }); try { N.recDone(id); } catch { /* 없음 */ } toast("받은 녹음을 메모로 만들었어요."); if (onHub() || sttReady()) transcribe(); }
+    try { const blob = await nativeBlob(id); await create({ title: String(name || "공유한 녹음").replace(/\.[^.]+$/, ""), kind: "rec", audio: blob, nid: id, auto: onHub() && autoMin() ? "minutes" : null }); try { N.recDone(id); } catch { /* 없음 */ } toast("받은 녹음을 메모로 만들었어요."); if (onHub() || sttReady()) transcribe(); }
     catch { toast("공유한 녹음을 받지 못했어요."); }
   };
 
