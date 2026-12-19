@@ -270,8 +270,9 @@ DeepSeek 키는 없어도 됩니다.
   }
   let saveT;
   const touch = () => { if (!cur) return; cur.title = $("nTitle").value; cur.body = $("nBody").value; cur.updated = Date.now(); cur.dirty = 1; clearTimeout(saveT); saveT = setTimeout(() => store.put(cur).then(() => soon()), 400); };
+  const flush = () => { if (cur?.dirty) { clearTimeout(saveT); store.put(cur).then(() => soon()); } };   // 내보내기 전에 아직 안 담은 고침만 담는다
   $("nTitle").addEventListener("input", touch); $("nBody").addEventListener("input", touch);
-  $("back").addEventListener("click", async () => { clearTimeout(saveT); if (cur) await store.put(cur); cur = null; $("nAudio").pause(); await list(); view("vHome"); });
+  $("back").addEventListener("click", async () => { clearTimeout(saveT); if (cur?.dirty) await store.put(cur); cur = null; $("nAudio").pause(); await list(); view("vHome"); });
   $("del").addEventListener("click", async () => { if (!cur || !confirm("이 메모를 지울까요? 녹음도 함께 지워집니다.")) return; clearTimeout(saveT);
     if (onHub()) { await store.put({ ...cur, deleted: 1, dirty: 1, title: "", body: "", audio: null, updated: Date.now() }); soon(); } else await store.del(cur.id);
     cur = null; await list(); view("vHome"); toast("지웠어요."); });
@@ -401,14 +402,14 @@ DeepSeek 키는 없어도 됩니다.
   // 앱이 녹음 중에 꺼졌거나 파일을 못 가져왔을 때 전화기에 남은 녹음을 메모로 살린다.
   async function rescue() {
     if (!N?.recLeft) return;
-    let list = []; try { list = JSON.parse(String(N.recLeft() || "[]")); } catch { return; }
-    if (!list.length) return;
+    let files = []; try { files = JSON.parse(String(N.recLeft() || "[]")); } catch { return; }
+    if (!files.length) return;
     const have = new Set((await store.all()).map((x) => x.nid).filter(Boolean));
     let saved = 0;
-    for (const f of list) {
+    for (const f of files) {
       if (have.has(f.id)) { try { N.recDone(f.id); } catch { /* 없음 */ } continue; }
       if (Date.now() - f.mtime < 120000) continue;            // 방금 쓴 파일(공유 받는 중 등)은 건드리지 않는다
-      try { const audio = await nativeBlob(f.id); await create({ title: `녹음 ${stamp(f.mtime)} (살린 녹음)`, kind: "rec", audio, nid: f.id, created: f.mtime }, false); N.recDone(f.id); saved++; }
+      try { const audio = await nativeBlob(f.id), nid2 = await create({ title: `녹음 ${stamp(f.mtime)} (살린 녹음)`, kind: "rec", audio, nid: f.id, created: f.mtime, auto: onHub() && autoMin() ? "minutes" : null }, false); N.recDone(f.id); saved++; if (onHub()) { sttQueue.push(nid2); nextStt(); } }
       catch { /* 다음에 다시 */ }
     }
     if (saved) { toast(`끊겼던 녹음 ${saved}개를 메모로 살렸어요.`); list(); }
@@ -447,7 +448,7 @@ DeepSeek 키는 없어도 됩니다.
     } else {
       try { rec.sr && rec.sr.stop(); } catch { /* 이미 멈춤 */ }
       try { rec.lock && rec.lock.release(); } catch { /* 없음 */ }
-      await new Promise((ok) => { rec.mr.onstop = ok; rec.mr.stop(); });
+      if (rec.mr.state !== "inactive") await new Promise((ok) => { rec.mr.onstop = ok; try { rec.mr.stop(); } catch { ok(); } setTimeout(ok, 4000); });  // 전화 등으로 스스로 멈춘 녹음기도 기다리지 않는다
       rec.stream.getTracks().forEach((t) => t.stop()); try { rec.ac && rec.ac.close(); } catch { /* 없음 */ }
       await new Promise((ok) => setTimeout(ok, 350));       // 마지막 말이 글로 들어올 틈
       secs = (Date.now() - rec.t0) / 1000;
@@ -476,7 +477,8 @@ DeepSeek 키는 없어도 됩니다.
   let worker = null, sttBusy = null, sttLocal = false;
   function sttBox() {
     const has = !!cur?.audio; $("stt").hidden = !has; if (!has) return;
-    if (sttBusy) return;
+    if (sttBusy === cur.id) return;
+    if (sttQueue.includes(cur.id)) { $("sttGo").textContent = "차례 기다리는 중…"; $("sttGo").disabled = true; $("sttBar").hidden = true; $("sttText").textContent = "앞 녹음을 받아쓴 뒤 이어서 받아씁니다."; return; }
     $("sttGo").textContent = (cur.body || "").trim() ? "다시 받아쓰기" : "글로 받아쓰기"; $("sttGo").disabled = false; $("sttBar").hidden = true;
     $("sttText").textContent = onHub() ? "모아 허브에서 받아씁니다.\n1시간 회의도 몇 분이면 돼요." : sttReady() ? "전화기 안에서 받아씁니다.\n소리는 밖으로 나가지 않아요." : `처음 한 번 받아쓰기 모델(약 ${sttSize() === "small" ? "250" : "80"}MB)을 내려받습니다.\n와이파이에서 하세요.`;
   }
@@ -490,7 +492,13 @@ DeepSeek 키는 없어도 됩니다.
     return out;
   }
   async function transcribe() {
-    if (!cur?.audio || sttBusy) return;
+    if (!cur?.audio) return;
+    if (sttBusy) {
+      if (sttBusy === cur.id) return;
+      if (onHub() && !sttLocal) { if (!sttQueue.includes(cur.id)) sttQueue.push(cur.id); sttBox(); toast("앞 녹음을 받아쓰는 중이에요.\n끝나면 이어서 받아씁니다."); }
+      else toast("앞 녹음을 받아쓰는 중이에요.\n끝난 뒤 다시 눌러 주세요.");
+      return;
+    }
     if (onHub() && !sttLocal) return hubStt();
     sttLocal = false;
     const size = sttSize(), mb = size === "small" ? 250 : 80;
@@ -599,7 +607,7 @@ DeepSeek 키는 없어도 됩니다.
   async function pushOne(n) {
     const d = await api(`/api/notes/${n.uid}`, { method: "PUT", json: wire(n) });
     const now = await store.get(n.id);
-    if (now && now.updated === n.updated) { if (n.deleted) await store.del(n.id); else { now.dirty = 0; await store.put(now); if (cur?.id === now.id) cur.dirty = 0; } }
+    if (now && now.updated === n.updated) { if (n.deleted) await store.del(n.id); else { now.dirty = 0; await store.put(now); if (cur?.id === now.id && cur.updated === n.updated) cur.dirty = 0; } }
     return d.note;
   }
   async function merge(r) {
@@ -609,7 +617,11 @@ DeepSeek 키는 없어도 됩니다.
     const n = { ...(l || {}), uid: r.uid, title: r.title, body: r.body, kind: r.kind, grp: r.grp, created: r.created, updated: r.updated, src: r.src, secs: r.secs, auto: r.auto, stt: r.stt, hubAudio: r.audio || null, dirty: 0 };
     if (n.audio && r.audio) n.audioUp = 1;
     const id = await store.put(n); n.id = id;
-    if (cur?.id === id && sttBusy !== id && document.activeElement !== $("nBody") && document.activeElement !== $("nTitle")) { cur = n; $("nTitle").value = n.title || ""; $("nBody").value = n.body || ""; }
+    if (cur?.id === id && sttBusy !== id && !cur.dirty) {          // 이 기기에서 고치던 것이 없으면 열린 화면도 새 내용으로
+      const el = document.activeElement, at = el === $("nBody") || el === $("nTitle") ? [el.selectionStart, el.selectionEnd] : null;
+      cur = { ...n, audio: cur.audio }; if ($("nTitle").value !== (n.title || "")) $("nTitle").value = n.title || ""; if ($("nBody").value !== (n.body || "")) $("nBody").value = n.body || "";
+      if (at) try { el.setSelectionRange(...at); } catch { /* 없음 */ }
+    }
   }
   async function upAudio(n) {
     const PART = 1_400_000, b = n.audio, total = Math.max(1, Math.ceil(b.size / PART));
@@ -629,11 +641,19 @@ DeepSeek 키는 없어도 됩니다.
     if (syncing) return syncing;
     syncing = (async () => {
       const all = await store.all();
-      for (const n of all.filter((x) => x.dirty && x.uid && (x.deleted || x.title || x.body || x.audio))) await pushOne(n);
-      let since = +localStorage.getItem(HUB + ".since") || 0, more = true, got = 0;
-      while (more) { const d = await api(`/api/notes?since=${since}`); more = d.more; for (const r of d.notes) { await merge(r); since = Math.max(since, r.srv); got++; } }
+      for (const n of all.filter((x) => x.dirty && x.uid && (x.deleted || x.title || x.body || x.audio))) {
+        try { await pushOne(n); } catch (e) { if (!e.status) throw e; console.warn("push", n.uid, e.message); }   // 메모 하나가 막혀도 나머지는 맞춘다
+      }
+      let since = +localStorage.getItem(HUB + ".since") || 0, more = true, got = 0, first = true;
+      while (more) {            // 처음 한 번은 1분 겹쳐 받는다(같은 때 쓰인 것을 놓치지 않게, 받기는 몇 번 해도 같다)
+        const d = await api(`/api/notes?since=${first ? Math.max(0, since - 60000) : since}`); first = false; more = d.more;
+        const top = since; for (const r of d.notes) { await merge(r); since = Math.max(since, r.srv); got++; }
+        if (more && since === top) break;
+      }
       localStorage.setItem(HUB + ".since", String(since));
-      for (const n of (await store.all()).filter((x) => x.audio && !x.audioUp && !x.deleted && x.uid)) await upAudio(n);
+      for (const n of (await store.all()).filter((x) => x.audio && !x.audioUp && !x.deleted && x.uid)) {
+        try { await upAudio(n); } catch (e) { if (!e.status) throw e; console.warn("audio", n.uid, e.message); }
+      }
       if (got && !$("vHome").hidden) await list();
       localStorage.setItem(HUB + ".at", String(Date.now()));
     })().catch((e) => { console.warn("sync", e.message); }).finally(() => { syncing = null; });
@@ -650,9 +670,9 @@ DeepSeek 키는 없어도 됩니다.
     return new Blob([b], { type: "audio/wav" });
   }
   const b64of = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
-  async function hubStt() {
-    const id = cur.id; sttBusy = id;
-    const ui = (t, pct) => { if (cur?.id !== id) return; $("stt").hidden = false; $("sttGo").disabled = true; $("sttGo").textContent = "받아쓰는 중…"; $("sttText").textContent = t; $("sttBar").hidden = pct == null; if (pct != null) $("sttBar").firstElementChild.style.width = `${Math.max(2, pct)}%`; };
+  async function hubStt(id = cur.id) {
+    sttBusy = id;
+    const ui = (t, pct) => { if (cur?.id !== id || sttBusy !== id) return; $("stt").hidden = false; $("sttGo").disabled = true; $("sttGo").textContent = "받아쓰는 중…"; $("sttText").textContent = t; $("sttBar").hidden = pct == null; if (pct != null) $("sttBar").firstElementChild.style.width = `${Math.max(2, pct)}%`; };
     let lock = null; try { lock = await navigator.wakeLock?.request("screen"); } catch { /* 없음 */ }
     try {
       ui("허브에 올리는 중…", null);
@@ -661,20 +681,27 @@ DeepSeek 키는 없어도 됩니다.
       const plan = await pcmPlan(n.audio);
       if (plan.secs < 0.5) throw new Error("녹음이 너무 짧아요.");
       const CH = 25 * 16000, total = Math.ceil(plan.secs / 25), texts = [], GROUP = 12;
-      let done = 0, last = null, pcm = null, g0 = 0, idxs = [];
+      let done = 0, last = null, pcm = null, g0 = 0, idxs = [], failed = false;
       const one = async (i) => {
         const part = pcm.subarray((i - g0) * CH, (i - g0 + 1) * CH); let s = 0; for (let k = 0; k < part.length; k += 4) s += part[k] * part[k];
         const loud = part.length > 1600 && Math.sqrt(s / (part.length / 4)) > 0.004;
-        const d = await api(`/api/notes/${n.uid}/stt?idx=${i}&total=${total}&start=${i * 25}`, { method: "POST", body: loud ? await b64of(wav(part)) : "", headers: { "Content-Type": "text/plain" } });
+        const body = loud ? await b64of(wav(part)) : "";
+        let d;
+        for (let k = 0; ; k++) {          // 잠깐 끊긴 것은 두 번까지 다시(한도·잘못된 요청은 바로 멈춤)
+          try { d = await api(`/api/notes/${n.uid}/stt?idx=${i}&total=${total}&start=${i * 25}`, { method: "POST", body, headers: { "Content-Type": "text/plain" } }); break; }
+          catch (e) { if (k >= 2 || (e.status && e.status < 500) || failed) throw e; await new Promise((ok) => setTimeout(ok, 2000 * (k + 1))); }
+        }
         texts[i] = d.text ? `[${clock(i * 25)}] ${d.text}` : ""; done++; if (d.done) last = d.note;
         ui(`허브에서 받아쓰는 중 ${Math.round((done / total) * 100)}%`, (done / total) * 100);
         if (cur?.id === id) $("nBody").value = texts.filter(Boolean).join("\n");
       };
-      const lane = async () => { while (idxs.length) await one(idxs.shift()); };
+      const lane = async () => { try { while (idxs.length && !failed) await one(idxs.shift()); } catch (e) { failed = true; idxs.length = 0; throw e; } };
       for (g0 = 0; g0 < total; g0 += GROUP) {       // 5분씩 풀어서 25초 조각으로 보낸다
         const hi = Math.min(total, g0 + GROUP);
         pcm = await plan.seg(g0 * 25, hi * 25); idxs = [...Array(hi - g0).keys()].map((k) => g0 + k);
-        await Promise.all([lane(), lane(), lane()]);
+        const lanes = [lane(), lane(), lane()];
+        await Promise.all(lanes.map((l) => l.catch(() => {})));      // 다른 줄이 다 멈춘 뒤에 오류를 알린다
+        await Promise.all(lanes);
       }
       pcm = null;
       if (last) await merge(last);
@@ -693,8 +720,11 @@ DeepSeek 키는 없어도 됩니다.
     } catch (e) {
       if (cur?.id === id) $("nState").textContent = e.status === 429 || !navigator.onLine ? `${e.message} ‘전화기 안에서 받아쓰기’를 누르면 인터넷 없이 받아씁니다.` : e.message;
       if (cur?.id === id) { $("sttLocal").hidden = false; }
-    } finally { sttBusy = null; try { lock && lock.release(); } catch { /* 없음 */ } sttBox(); }
+    } finally { sttBusy = null; try { lock && lock.release(); } catch { /* 없음 */ } sttBox(); nextStt(); }
   }
+  // 받아쓰는 동안 들어온 녹음은 줄 세워 두었다가 차례로(허브)
+  const sttQueue = [];
+  function nextStt() { while (sttQueue.length && !sttBusy) { const id = sttQueue.shift(); store.get(id).then((n) => { if (n?.audio && !n.deleted && !sttBusy && onHub()) hubStt(id); else nextStt(); }); return; } }
   function minutesLink(mid) {
     const b = document.createElement("button"); b.className = "btn primary"; b.textContent = "회의록 보기"; b.setAttribute("data-testid", "open-minutes"); b.style.marginLeft = "8px";
     b.addEventListener("click", () => open(mid)); $("nState").append(" ", b);
@@ -703,23 +733,28 @@ DeepSeek 키는 없어도 됩니다.
   // ───────── 내보내기
   const fname = (ext) => `${(cur.title || "메모").replace(/[\\/:*?"<>|]/g, " ").trim().slice(0, 60) || "메모"}.${ext}`;
   async function download(blob, name) {
+    if (N && N.saveBegin && blob.size > (4 << 20)) {      // 큰 녹음은 조각으로 넘긴다(한 번에 넘기면 메모리가 모자랄 수 있다)
+      const k = String(N.saveBegin(name)), STEP = 3 << 20;
+      for (let o = 0; o < blob.size; o += STEP) if (!N.saveChunk(k, await b64of(blob.slice(o, o + STEP)))) { toast("파일을 만들지 못했어요."); return; }
+      N.saveEnd(k, blob.type || "application/octet-stream"); return;
+    }
     if (N) { const b = await b64of(blob); N.saveFile(name, blob.type || "application/octet-stream", b); return; }
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
   const textOf = () => `${cur.title || ""}\n\n${cur.body || ""}`.trim();
   const copyText = async (t) => { if (N) N.copy(t); else await navigator.clipboard.writeText(t); };
-  $("share").addEventListener("click", async () => { if (!cur) return; touch(); try { if (N) N.shareText(cur.title || "메모", textOf()); else if (navigator.share) await navigator.share({ title: cur.title || "메모", text: textOf() }); else { await copyText(textOf()); toast("복사했어요.\n원하는 곳에 붙여 넣으세요."); } } catch { /* 취소 */ } });
-  $("copy").addEventListener("click", async () => { touch(); try { await copyText(textOf()); toast("복사했어요."); } catch { toast("복사하지 못했습니다."); } });
+  $("share").addEventListener("click", async () => { if (!cur) return; flush(); try { if (N) N.shareText(cur.title || "메모", textOf()); else if (navigator.share) await navigator.share({ title: cur.title || "메모", text: textOf() }); else { await copyText(textOf()); toast("복사했어요.\n원하는 곳에 붙여 넣으세요."); } } catch { /* 취소 */ } });
+  $("copy").addEventListener("click", async () => { flush(); try { await copyText(textOf()); toast("복사했어요."); } catch { toast("복사하지 못했습니다."); } });
   // PDF로: 인쇄 화면에서 'PDF로 저장'을 고른다
   $("savePdf").addEventListener("click", () => {
-    if (!cur) return; touch();
+    if (!cur) return; flush();
     const t = cur.title || "메모", html = `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${esc(t)}</title><style>@page{margin:18mm}body{font-family:"Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",sans-serif;font-size:12pt;line-height:1.75;color:#111;margin:0}h1{font-size:19pt;margin:0 0 4pt}.d{color:#666;font-size:10pt;margin-bottom:16pt;border-bottom:1px solid #ccc;padding-bottom:8pt}.b{white-space:pre-wrap;word-break:break-word}</style><h1>${esc(t)}</h1><div class="d">${stamp(cur.created || Date.now())} · 모아</div><div class="b">${esc(cur.body || "")}</div></html>`;
     if (N) return N.print(html, t);
     const f = document.createElement("iframe"); f.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"; document.body.appendChild(f);
     f.onload = () => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch { toast("인쇄 화면을 열지 못했습니다."); } setTimeout(() => f.remove(), 60000); };
     f.srcdoc = html;
   });
-  $("saveTxt").addEventListener("click", () => { touch(); download(new Blob(["\ufeff" + textOf()], { type: "text/plain;charset=utf-8" }), fname("txt")); });
-  $("saveAudio").addEventListener("click", () => { if (!cur?.audio) return; const t = cur.audio.type || ""; download(cur.audio, cur.audio.name || fname(t.includes("mp4") ? "m4a" : t.includes("webm") ? "webm" : "audio")); });
+  $("saveTxt").addEventListener("click", () => { flush(); download(new Blob(["\ufeff" + textOf()], { type: "text/plain;charset=utf-8" }), fname("txt")); });
+  $("saveAudio").addEventListener("click", () => { if (!cur?.audio) return; const t = cur.audio.type || ""; download(cur.audio, cur.audio.name || fname({ "audio/aac": "aac", "audio/wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg" }[t] || (t.includes("mp4") ? "m4a" : t.includes("webm") ? "webm" : "audio"))); });
 
   // ───────── 설정
   let setFrom = "vHome";
@@ -911,7 +946,9 @@ DeepSeek 키는 없어도 됩니다.
   window.moaRec = () => { if (rec.on) return; if (locked) { pendingRec = true; return; } view("vHome"); recStart(); };
   // 앱이 다시 그려졌는데 앱은 아직 녹음 중이면 이어서 보여 준다
   if (N) { try { const st = JSON.parse(String(N.recState() || "{}")); if (st.on) { rec.native = true; rec.on = true; rec.t0 = st.t0 || Date.now(); rec.loud = 9; rec.marks = []; recUi(); nativeMeter(); } } catch { /* 없음 */ } }
-  if (N) setTimeout(() => rescue().catch(() => {}), 1500);
+  let rescuing = false;
+  const rescueSoon = () => { if (rescuing || rec.on) return; rescuing = true; rescue().catch(() => {}).finally(() => { rescuing = false; }); };
+  if (N) { setTimeout(rescueSoon, 1500); setTimeout(rescueSoon, 130000); document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(rescueSoon, 800); }); }
   // 안드로이드 뒤로 가기: 메모·설정에서는 목록으로
   window.moaBack = () => { if (shown === "vNote") { $("back").click(); return true; } if (shown === "vSet") { $("setBack").click(); return true; } return false; };
   // 앱이 '공유 → 모아'로 받은 녹음
