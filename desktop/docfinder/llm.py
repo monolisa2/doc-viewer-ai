@@ -8,7 +8,10 @@
 """
 from __future__ import annotations
 
+import itertools
 import json
+import re
+import secrets
 import urllib.error
 import urllib.request
 
@@ -40,7 +43,68 @@ def chat(cfg: dict, key: str, system: str, messages: list[dict], tools: list[dic
     base = (cfg.get("base") or PROVIDERS[p]["base"]).rstrip("/")
     if not base.startswith(("http://", "https://")):
         raise LLMError("주소는 http:// 또는 https:// 로 시작해야 합니다.")
-    return _openai(base, model, key, system, messages, tools, timeout, local=p == "ollama")
+    r = _openai(base, model, key, system, messages, tools, timeout, local=p == "ollama")
+    # 무료 모델(허브)은 도구 목록을 함께 받으면 몇몇 한글(윤·홍 등)을 늘 깨진 글자(�)로 낸다.
+    # 답 글이 깨졌으면 도구 없이 한 번 더 묻고(그러면 멀쩡하다), 도구에 넘길 말이 깨졌으면 사용자 말에서 되살린다.
+    if tools and not r["calls"] and "\ufffd" in (r["text"] or ""):
+        again = _openai(base, model, key, system, messages, [], timeout, local=p == "ollama")
+        if again["text"] and "\ufffd" not in again["text"]:
+            r = again
+    if r["calls"]:
+        said = " ".join(m.get("content") or "" for m in messages if m["role"] == "user")
+        for c in r["calls"]:
+            c["args"] = {k: _mend(v, said) if isinstance(v, str) else v for k, v in c["args"].items()}
+    return r
+
+
+def _mend(v: str, said: str) -> str:
+    """깨진 글자(�)가 든 낱말을 사용자가 한 말에서 같은 꼴의 낱말로 되살린다. 못 찾으면 깨진 글자만 뺀다."""
+    if "\ufffd" not in v:
+        return v
+    def fix(m):
+        w = m.group(0)
+        pat = "".join(f"[가-힣]{{1,{len(list(g))}}}" if k else re.escape("".join(g)) for k, g in itertools.groupby(w, key=lambda ch: ch == "\ufffd"))
+        hit = re.search(pat, said)
+        return hit.group(0) if hit else w.replace("\ufffd", "")
+    return re.sub(r"[^\s\"',.()]*\ufffd[^\s\"',.()]*", fix, v)
+
+
+def _cid() -> str:
+    return "t" + secrets.token_hex(4)      # 9글자(영문·숫자): 어떤 모델은 이 길이만 받는다
+
+
+def _text_calls(text: str, names: set) -> list[dict]:
+    """도구 부르기를 글로 적어 보낸 답을 진짜 부르기로 바꾼다. 예:
+    [{"name": "search_documents", "arguments": {"query": "…"}}]  또는  search_documents(query="…")"""
+    t = (text or "").strip()
+    t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
+    calls = []
+    if t[:1] in "[{":
+        try:
+            v = json.loads(t)
+        except ValueError:
+            v = None
+        for c in (v if isinstance(v, list) else [v] if isinstance(v, dict) else []):
+            if not isinstance(c, dict):
+                continue
+            fn = c.get("function") if isinstance(c.get("function"), dict) else c
+            name, args = fn.get("name"), fn.get("arguments", fn.get("parameters", {}))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = None
+            if name in names and isinstance(args, dict):
+                calls.append({"id": _cid(), "name": name, "args": args})
+    else:
+        m = re.fullmatch(r"(\w+)\((.*)\)", t, re.S)
+        if m and m.group(1) in names:
+            args = {k: (int(v) if v.isdigit() else v.strip("\"'")) for k, v in re.findall(r"(\w+)\s*=\s*(\"[^\"]*\"|'[^']*'|\d+)", m.group(2))}
+            if not args and m.group(2).strip()[:1] in "\"'":     # search_documents("남현석 나이")
+                args = {"query": m.group(2).strip().strip("\"'")} if m.group(1) == "search_documents" else {}
+            if args:
+                calls.append({"id": _cid(), "name": m.group(1), "args": args})
+    return calls
 
 
 # ───────── OpenAI 호환(DeepSeek, Ollama)
@@ -91,6 +155,10 @@ def _openai(base, model, key, system, messages, tools, timeout, local=False) -> 
             args = {}
         calls.append({"id": str(c.get("id") or f"call{len(calls)}"), "name": str(fn.get("name") or ""), "args": args if isinstance(args, dict) else {}})
     text = msg.get("content") or ""
+    if not calls and tools:
+        calls = _text_calls(text, {t["name"] for t in tools})
+        if calls:
+            text = ""
     return {"text": text, "calls": calls, "assistant": {"role": "assistant", "content": text, "tool_calls": calls}}
 
 
